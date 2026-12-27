@@ -108,7 +108,7 @@ def decode(raw, wake):
     if wake and not PREFIX.match(text):
         raise Stop("clarify", "Please start with Hey Friday and repeat the command.")
     text = PREFIX.sub("", text).strip(" .!?,")
-    text = re.sub(r"\ba[ .]*i[ .]*r[ .]*d\b", "AI_RD", text, flags=re.I)
+    text = re.sub(r"\ba[ .]*i(?: underscore |[ .]*)r[ .]*d\b", "AI_RD", text, flags=re.I)
     text = re.sub(r"\bAI_RD\.(?= (?:project|workspace|in|and)\b)", "AI_RD", text, flags=re.I)
     text = re.sub(r"\bv[ .]*s[ .]+code\b", "VS Code", text, flags=re.I)
     if not text:

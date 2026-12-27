@@ -14,7 +14,7 @@ On a supported Mac, try a recorded command without opening the microphone.
 Use a 16 kHz mono PCM16 WAV up to 12 seconds long, starting with “Hey
 Friday”. Review the plan and type `run` in a terminal to approve it. For
 key-activated listening, permission controls and measured limitations,
-see the [voice guide](docs/stage12.md). The live microphone check is pending.
+see the [voice guide](docs/stage12.md). Live trials found frequent errors on the AI_RD name.
 
 ## Personal memory · Stage 11
 

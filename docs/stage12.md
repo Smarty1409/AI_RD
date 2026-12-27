@@ -1,6 +1,6 @@
 # FRIDAY Stage 12 — Local English voice
 
-**Verified with recorded speech. The physical microphone remains untested.**
+**Recorded and live speech tested. Human command recognition remains unreliable.**
 FRIDAY can propose the same workspace and sample tasks as [text conversations](stage10.md).
 It speaks short questions, previews and verified outcomes. Use `friday chat`
 for text-only use or memory edits. NN-001 has no speech or planning role.
@@ -32,22 +32,60 @@ preview. File mode reads one regular, non-symlink WAV, mono PCM16 at
 
 ## Hardware acceptance status · 27 December 2026
 
-The M2 reported the MacBook Pro Microphone as its default mono input at
-48,000 Hz. macOS reported microphone access as `notDetermined`. A real
-interactive Enter with FRIDAY's microphone grant inactive returned
-`denied` before capture. CoreAudio reported the default input idle
-(`kAudioDevicePropertyDeviceIsRunningSomewhere = 0`) after this refusal.
-Nineteen focused tests passed for controls including cancellation,
-interruption and revocation with simulated input.
+The M2 identified its built-in MacBook Pro Microphone at 48 kHz mono.
+An initial request without a FRIDAY grant was denied. After the human
+operator allowed microphone access, macOS authorization changed from
+undetermined (0) to authorized (3). We used the actual CLI with the
+offline planner, silent replies, ten-second takes, no action grants and
+no typed execution approvals.
 
-This verifies the disabled path only. No physical samples or human trials
-were available. There is no measured human accuracy for “AI_RD”, “VS
-Code” or other names, including under room noise. The OS allow and revoke
-transitions, interruption and timeout during real capture and hardware
-shutdown after cancellation or revocation remain unverified. An idle
-device after a refused start cannot demonstrate shutdown after capture.
+| Spoken prompt requested | Observed outcome |
+| --- | --- |
+| Open my A I R D project in V S Code | Heard “ARRD” and “VS Code”. Asked which workspace. |
+| Hey Friday, check A I R D, then open it in VS Code | Heard “ARD” and “VS Code”. Refused. |
+| Repeat the first request with background noise | Heard a different check/open phrase including “ARD” and “VS Code”. Refused. |
+| Inspect the pendulum sample | Insufficient confidence. Asked for a repeat. |
 
-## Live microphone acceptance check · deferred
+Zero of four cued takes produced the requested plan. On the three project
+takes the displayed text contained VS Code three times and AI_RD zero
+times. The noise trial played six seconds of seeded white noise through
+the system output during capture. The room level and signal-to-noise
+ratio were unmeasured. A possible cue or timing mismatch in that take
+precludes attributing the difference to noise alone. These are observed
+outputs against the requested prompts, not independent word-level
+ground truth. No raw human audio was retained, no uncertain project
+alias was added and no action ran. Keep keyboard review mandatory.
+
+We repeated four trials with 12-second windows after the operator requested
+a retry. “Inspect the pendulum sample” came through followed by a second
+phrase, which triggered duplicate-step rejection. “Visual Studio Code”
+was correct but the project became “ARD”. Saying **“Open A I underscore
+R D in V S Code”** produced the exact workspace plan in quiet conditions.
+With six seconds of noise the output was “Open AI underscore RD in VS Code”,
+which prompted clarification. We added an explicit normalization for
+the spoken separator and verified that transcript in a regression test.
+The new normalization was not retested with live sound. “ARD” and “ARRD”
+still require clarification. Across the original and repeated trials
+one of eight prompted takes reached the intended plan before this fix.
+All six project trials contained the application name. No plan was executed.
+
+For each of Ctrl-C, a 3.5-second task timeout and a separate
+`friday revoke --microphone` during capture, CoreAudio's default input
+`kAudioDevicePropertyDeviceIsRunningSomewhere` measured 1 while listening
+and 0 on two post-stop checks about 0.6 seconds apart. FRIDAY reported
+canceled, timed_out and revoked respectively. No partial command was
+planned. These observations do not establish exact shutdown latency.
+
+**OS revocation remains unverified.** The operator reported switching
+off macOS microphone access. Fresh AVFoundation checks from the VS Code
+host, including a separate status-only process built with the helper's
+Info.plist, still returned authorized (3). Computer Use did not have access
+to inspect System Settings. No further recording was attempted. The
+FRIDAY grant was revoked and CoreAudio reported idle. Recheck the
+responsible host after a user-controlled restart before assuming the
+OS denial is effective. Full hardware acceptance remains open.
+
+## Repeating the live microphone check
 
 Run only when you want a live test. All four grants start independent.
 Check existing grants first. The editor grant is needed only to carry

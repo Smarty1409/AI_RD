@@ -287,6 +287,17 @@ def test_speech_does_not_join_two_sentences():
     assert result == "Check AI_RD. Open it"
 
 
+def test_literal_underscore_from_live_trial_is_supported_without_guessing(flow):
+    for phrase in ("AI underscore RD", "A I underscore R D"):
+        text = speech.decode(transcript(f"Open {phrase} in VS Code"), False)
+        assert text == "Open AI_RD in VS Code"
+        assert flow.prepare(text).plan.intents == ("open",)
+    for name in ("ARD", "ARRD"):
+        text = speech.decode(transcript(f"Open my {name} project in VS Code"), False)
+        assert "Which workspace" in flow.prepare(text)
+        flow.discard()
+
+
 @pytest.mark.parametrize("reason", ["interrupt", "timeout", "cancel"])
 def test_speech_interrupt_kills_child_and_recovers(flow, args, monkeypatch, reason):
     flow.prepare("open AI_RD")
