@@ -3,6 +3,14 @@
 FRIDAY is the user-facing name of Aryan's local AI research system. AI_RD
 is the repository and NN-001 is its neural-network research project.
 
+## Personal memory · Stage 11
+
+Memory starts disabled. Use `friday grant --memory read` for recall and
+inspection. Write access also enables editing and a rolling summary of
+verified chat tasks. See the [memory guide](docs/stage11.md) for the
+supported fields, corrections, expiry, deletion and privacy limits.
+Remembered actions still require a fresh preview and live tool grants.
+
 ## FRIDAY text conversations · Stage 10
 
 Preview an ordered plan or start a local text conversation on the Mac.

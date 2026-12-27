@@ -18,7 +18,9 @@ from ai_rd.analysis import inspect_csv
 
 from . import executor
 from .journal import Stop
+from .memory import Access, Memory, MemoryReader
 from .planning import Draft, Plan, interpret
+from .recall import Context, Recall
 
 # The training sample and pendulum example are the entire read-only research surface.
 SAMPLES = {
@@ -64,6 +66,8 @@ class Preview:
     source: str
     grants: tuple
     expires: float
+    recall: Recall | None = None
+    history_access: Access | None = None
 
     def audit(self):
         return json.dumps({"source": self.source, "steps": self.plan.report()}, separators=(",", ":"))
@@ -103,6 +107,7 @@ class Workflow:
         self.model, self.strict, self.timeout = model, strict, timeout
         self.canceled, self.started = canceled, started
         self.question = self.pending = self.remaining = None
+        self.context = Context(MemoryReader(self.log))
         self.results = []
 
     @contextmanager
@@ -162,6 +167,7 @@ class Workflow:
         question, remaining = self.question, self.remaining
         self.discard()
         with self._active(task) as guard:
+            recall = None
             if request.strip().lower() == "retry":
                 if not remaining:
                     raise Stop("denied", "No safe retry. Check the last outcome and make a fresh request")
@@ -169,7 +175,11 @@ class Workflow:
             elif question:
                 draft = question.answer(request)
             else:
-                draft = interpret(request, guard, self.model, strict=self.strict)
+                recall = self.context.resolve(request)
+                if recall:
+                    draft = Draft(recall.intents, recall.source)
+                else:
+                    draft = interpret(request, guard, self.model, strict=self.strict)
             with self.log.db:
                 self.log.db.execute("BEGIN IMMEDIATE")
                 guard()
@@ -179,7 +189,9 @@ class Workflow:
                     return draft.question()
                 plan = Plan(draft.intents)
                 plan.steps()
-                preview = Preview(task, plan, draft.source, grants(self.log, plan), time.monotonic()+300)
+                self.context.validate(recall)
+                preview = Preview(task, plan, draft.source, grants(self.log, plan), time.monotonic()+300,
+                                  recall, self.context.reader.access())
                 state = "preview_only" if preview_only else "planned"
                 self.log.finish(task, state, preview.audit())
             if not preview_only:
@@ -205,6 +217,7 @@ class Workflow:
 
             def guard():
                 check()
+                self.context.validate(preview.recall)
                 authorize_plan(log, preview)
 
             def dispatched():
@@ -239,11 +252,14 @@ class Workflow:
                 with log.db:
                     log.db.execute("BEGIN IMMEDIATE")
                     guard()
+                    Memory(log).completed(preview.plan.intents, preview.history_access)
                     log.finish(task, "succeeded", f"Verified all {len(steps)} steps")
             except (Stop, OSError, ValueError, subprocess.SubprocessError) as exc:
                 # Recovery always creates a new preview. Never replay a completed step
                 # or guess whether an editor launch took effect.
-                if not self.dispatched and (not isinstance(exc, Stop) or exc.state in ("failed", "denied")):
+                if not preview.recall and not self.dispatched and (
+                    not isinstance(exc, Stop) or exc.state in ("failed", "denied")
+                ):
                     self.remaining = preview.plan.intents[len(self.results):]
                 raise
         return tuple(self.results)

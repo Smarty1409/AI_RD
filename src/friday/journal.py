@@ -40,6 +40,7 @@ class Journal:
             os.close(fd)
         self.db = sqlite3.connect(path, timeout=0.1)
         self.db.executescript("""
+            PRAGMA secure_delete=ON;
             CREATE TABLE IF NOT EXISTS permission (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 workspace TEXT NOT NULL, generation TEXT NOT NULL
@@ -51,6 +52,18 @@ class Journal:
             CREATE TABLE IF NOT EXISTS samples (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 workspace TEXT NOT NULL, generation TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS memory_access (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                scope TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('read','write')),
+                generation TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS memories (
+                revision INTEGER PRIMARY KEY AUTOINCREMENT,
+                scope TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('confirmed','uncertain','observed')),
+                updated INTEGER NOT NULL, expires INTEGER, uses INTEGER NOT NULL CHECK(uses>=0),
+                UNIQUE(scope,kind,name)
             );
             CREATE TABLE IF NOT EXISTS events (
                 seq INTEGER PRIMARY KEY, at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -80,6 +93,7 @@ class Journal:
             self.db.execute("DELETE FROM samples")
             if not samples_only:
                 self.db.execute("DELETE FROM permission")
+                self.db.execute("DELETE FROM memory_access")
             self.log(None, "revoked", "Removed sample permission" if samples_only
                      else "Removed local permissions")
 

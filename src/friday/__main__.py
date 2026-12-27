@@ -11,9 +11,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="friday", description="FRIDAY • local AI_RD workspace")
     commands = parser.add_subparsers(dest="command", required=True)
     grant = commands.add_parser("grant", help="authorize the current AI_RD checkout in VS Code")
-    grant.add_argument("--research", action="store_true", help="grant bundled sample inspection only")
+    capabilities = grant.add_mutually_exclusive_group()
+    capabilities.add_argument("--research", action="store_true", help="grant bundled sample inspection only")
+    capabilities.add_argument("--memory", choices=("read", "write"),
+                              help="grant memory access only. Write includes verified task history")
     revoke = commands.add_parser("revoke", help="invalidate all local permissions including active work")
-    revoke.add_argument("--research", action="store_true", help="revoke sample inspection only")
+    scopes = revoke.add_mutually_exclusive_group()
+    scopes.add_argument("--research", action="store_true", help="revoke sample inspection only")
+    scopes.add_argument("--memory", action="store_true", help="revoke memory access only")
+    if sys.platform == "darwin":
+        from . import memory_cli
+        memory_cli.add_commands(commands)
     chat = commands.add_parser("chat", help="review and confirm plans in a local text conversation")
     plan = commands.add_parser("plan", help="preview a request without executing it")
     plan.add_argument("request")
@@ -36,6 +44,7 @@ def main() -> int:
 
     from .executor import ROOT, Executor, authenticate, workspace_identity
     from .journal import Journal, Stop
+    from .memory import Memory
     from .vscode import VSCode
 
     journal = None
@@ -43,7 +52,17 @@ def main() -> int:
         user = authenticate()
         home = Path(user.pw_dir)
         journal = Journal(home / "Library/Application Support/FRIDAY")
-        if args.command == "grant" and args.research:
+        if args.command == "memory":
+            memory_cli.run(args, journal)
+        elif args.command == "grant" and args.memory:
+            Memory(journal).grant(args.memory)
+            print("FRIDAY authorized local memory", args.memory)
+            if args.memory == "write":
+                print("Verified conversation plans will contribute to 30-day local task history.")
+        elif args.command == "revoke" and args.memory:
+            Memory(journal).revoke()
+            print("FRIDAY memory permission revoked")
+        elif args.command == "grant" and args.research:
             journal.grant_samples(workspace_identity())
             print("FRIDAY authorized read-only inspection of the bundled pendulum and sine samples")
         elif args.command == "grant":
@@ -60,6 +79,8 @@ def main() -> int:
             samples = journal.sample_permission()
             valid = samples is not None and samples[0] == workspace_identity()
             print("Research • sample permission", "active" if valid else "inactive")
+            access = Memory(journal).access()
+            print("Personal memory •", access.mode if access else "inactive")
             for at, task, state, detail in events:
                 print(at, "UTC", task or "-", state, detail)
         elif args.command == "cancel":

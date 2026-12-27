@@ -4,6 +4,7 @@ import json
 import sys
 
 from .journal import Stop
+from .memory_cli import chat_command
 from .planning import OPERATIONS
 from .providers import ApplePlanner
 from .workflow import Preview, Workflow
@@ -39,6 +40,7 @@ def chat(flow, *, reset_interrupt=lambda: None):
             continue
         if response in ("help", "what can you do?"):
             print("FRIDAY • Try 'Check AI_RD, then open it' or 'Summarize the pendulum sample'.")
+            print("With memory access, try 'What do you remember?' or 'Repeat my last task'.")
             print("Use run to confirm the displayed steps, retry to preview safe remaining work,")
             print("results for the last attempt, or Ctrl-C during an active task to stop it.")
             continue
@@ -46,6 +48,8 @@ def chat(flow, *, reset_interrupt=lambda: None):
             print(*(flow.results or ["No verified results in this session."]), sep="\n")
             continue
         try:
+            if chat_command(flow, response):
+                continue
             if response in ("run", "confirm", "yes"):
                 results = flow.confirm()
                 print("FRIDAY • Verified all steps.", *results, sep="\n")
