@@ -30,6 +30,23 @@ review can execute. A pipe or redirected output limits file mode to a
 preview. File mode reads one regular, non-symlink WAV, mono PCM16 at
 16 kHz, up to 12 seconds and 512 KiB. The input file belongs to you.
 
+## Hardware acceptance status · 27 December 2026
+
+The M2 reported the MacBook Pro Microphone as its default mono input at
+48,000 Hz. macOS reported microphone access as `notDetermined`. A real
+interactive Enter with FRIDAY's microphone grant inactive returned
+`denied` before capture. CoreAudio reported the default input idle
+(`kAudioDevicePropertyDeviceIsRunningSomewhere = 0`) after this refusal.
+Nineteen focused tests passed for controls including cancellation,
+interruption and revocation with simulated input.
+
+This verifies the disabled path only. No physical samples or human trials
+were available. There is no measured human accuracy for “AI_RD”, “VS
+Code” or other names, including under room noise. The OS allow and revoke
+transitions, interruption and timeout during real capture and hardware
+shutdown after cancellation or revocation remain unverified. An idle
+device after a refused start cannot demonstrate shutdown after capture.
+
 ## Live microphone acceptance check · deferred
 
 Run only when you want a live test. All four grants start independent.
