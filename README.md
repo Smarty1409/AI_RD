@@ -93,7 +93,7 @@ filenames and column names because they can appear in reports or diagnostics.
 Architecture decisions cover [CSV inspection](docs/decisions/0001-local-csv-inspection.md)
 and [regression evaluation](docs/decisions/0002-regression-evaluation.md).
 
-## NN-001 research — Stages 1–5
+## NN-001 research — Stages 1–6
 
 The optional NumPy path prepares Float64 data, computes predictions and
 gradients, and supports fixed-rate gradient descent on training rows.
@@ -179,3 +179,11 @@ epoch budget is exhausted. To start from existing weights, supply
 the fitted scalers, configuration, history and reproducibility metadata.
 Validation guides model selection, so these losses cannot establish accuracy
 on unseen test data.
+
+### Stage 6 research results
+
+The [nonlinear learning report](docs/stage6.md) and [seed summary](docs/stage6-summary.csv)
+cover 512 local fits. NN-001 approximated sine, cubic and exponential
+relationships on independent in-range observations. Matching formulas
+performed better on linear, quadratic and square-root tasks. Extrapolation
+was unreliable. The report includes controls, failure cases and replay instructions.

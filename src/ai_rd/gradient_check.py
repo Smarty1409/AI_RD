@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike
 
-from .neural import NN001, Matrix
+from .neural import Network, Matrix
 
 
 @dataclass(frozen=True, eq=False)
@@ -26,7 +26,7 @@ class GradientCheck:
 
 
 def check_gradients(
-    network: NN001, inputs: ArrayLike, targets: ArrayLike, *, step: float = 1e-5
+    network: Network, inputs: ArrayLike, targets: ArrayLike, *, step: float = 1e-5
 ) -> dict[str, GradientCheck]:
     """Compare all derivatives with centered differences on a private copy."""
     if not math.isfinite(step) or step <= 0:
@@ -34,7 +34,7 @@ def check_gradients(
     _, analytical = network.loss_and_gradients(inputs, targets)
     x = np.asarray(inputs, dtype=np.float64)
     y = np.asarray(targets, dtype=np.float64)[:, 0].tolist()
-    probe = NN001(**{name: param.copy() for name, param in vars(network).items()})
+    probe = type(network)(**{name: param.copy() for name, param in vars(network).items()})
 
     def reference_loss() -> float:
         # Deliberately independent of the vectorized MSE and its derivative.

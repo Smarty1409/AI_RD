@@ -88,21 +88,32 @@ def prepare_training(
 
     # Gather by index before converting targets. Even a lazy target source
     # can withhold the test partition from this stage entirely.
-    train_x = inputs[train]
-    train_y = _column([ys[i] for i in train])
-    x_scaler = _fit_standardizer(train_x)
-    y_scaler = _fit_standardizer(train_y)
+    return normalize_pairs(
+        Pairs(inputs[train], _column([ys[i] for i in train])),
+        Pairs(inputs[validation], _column([ys[i] for i in validation])),
+        split_seed=int(seed),
+    )
+
+
+def normalize_pairs(
+    train: Pairs, validation: Pairs, *, split_seed: int | None = None
+) -> TrainingData:
+    """Fit on training rows only, including when partitions are generated separately."""
+    x_scaler = _fit_standardizer(_column(train.x))
+    y_scaler = _fit_standardizer(_column(train.y))
 
     def normalized(x: Column, y: Column) -> Pairs:
+        if len(x) != len(y):
+            raise ValueError("input and target counts must match")
         pairs = Pairs(x_scaler.transform(x), y_scaler.transform(y))
         pairs.x.flags.writeable = False
         pairs.y.flags.writeable = False
         return pairs
 
     return TrainingData(
-        train=normalized(train_x, train_y),
-        validation=normalized(inputs[validation], _column([ys[i] for i in validation])),
+        train=normalized(train.x, train.y),
+        validation=normalized(validation.x, validation.y),
         x_scaler=x_scaler,
         y_scaler=y_scaler,
-        split_seed=int(seed),
+        split_seed=split_seed,
     )

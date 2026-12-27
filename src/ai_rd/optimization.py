@@ -7,14 +7,14 @@ from numbers import Integral, Real
 import numpy as np
 from numpy.typing import ArrayLike
 
-from .neural import NN001, _batch, _check, mean_squared_error
+from .neural import Network, _batch, _check, mean_squared_error
 
 
 @dataclass(frozen=True)
 class Update:
     """The new network and MSE on the supplied rows before and after updating."""
 
-    network: NN001
+    network: Network
     loss_before: float
     loss_after: float
     steps: int
@@ -26,12 +26,12 @@ def _checked_loss(loss: float) -> float:
     return loss
 
 
-def _loss(network: NN001, inputs: ArrayLike, targets: ArrayLike) -> float:
+def _loss(network: Network, inputs: ArrayLike, targets: ArrayLike) -> float:
     return _checked_loss(mean_squared_error(network.forward(inputs).output, targets))
 
 
 def gradient_step(
-    network: NN001, inputs: ArrayLike, targets: ArrayLike, *, learning_rate: float = 0.01
+    network: Network, inputs: ArrayLike, targets: ArrayLike, *, learning_rate: float = 0.01
 ) -> Update:
     """Propose one simultaneous update. Never write into the caller's network."""
     if isinstance(learning_rate, bool) or not isinstance(learning_rate, Real):
@@ -60,8 +60,8 @@ def gradient_step(
     except FloatingPointError as exc:
         raise ValueError("parameter update exceeds Float64 range") from exc
 
-    # NN001 also checks the six proposed shapes, dtypes and finite values.
-    candidate = NN001(**proposed)
+    # The constructor also checks the proposed shapes, dtypes and finite values.
+    candidate = type(network)(**proposed)
     if all(np.array_equal(param, proposed[name]) for name, param in parameters.items()):
         if any(np.any(g) for g in gradients.values()):
             raise ValueError("nonzero update lost to Float64 rounding; check learning_rate")
@@ -75,7 +75,7 @@ def gradient_step(
 
 
 def mini_batch_pass(
-    network: NN001,
+    network: Network,
     inputs: ArrayLike,
     targets: ArrayLike,
     *,

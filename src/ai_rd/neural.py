@@ -9,6 +9,17 @@ from numpy.typing import ArrayLike, NDArray
 Matrix = NDArray[np.float64]
 
 
+def _generator(seed: int) -> np.random.Generator:
+    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or seed < 0:
+        raise ValueError("seed must be a nonnegative integer")
+    return np.random.default_rng(int(seed))
+
+
+def _weights(rng: np.random.Generator, fan_in: int, fan_out: int) -> Matrix:
+    limit = math.sqrt(6.0 / (fan_in + fan_out))
+    return rng.uniform(-limit, limit, size=(fan_in, fan_out))
+
+
 def _check(name: str, value: Matrix, shape: tuple[int, int]) -> None:
     if not isinstance(value, np.ndarray) or value.dtype != np.float64:
         raise TypeError(f"{name} must be a Float64 array")
@@ -79,6 +90,7 @@ class ForwardPass:
 
 @dataclass(frozen=True, eq=False)
 class NN001:
+    width = 16
     w1: Matrix
     b1: Matrix
     w2: Matrix
@@ -89,20 +101,14 @@ class NN001:
     @classmethod
     def initialize(cls, seed: int = 42) -> "NN001":
         """Draw independent Xavier uniform weights with a private random stream."""
-        if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or seed < 0:
-            raise ValueError("seed must be a nonnegative integer")
-        rng = np.random.default_rng(int(seed))
-
-        def weights(fan_in: int, fan_out: int) -> Matrix:
-            limit = math.sqrt(6.0 / (fan_in + fan_out))
-            return rng.uniform(-limit, limit, size=(fan_in, fan_out))
-
+        rng = _generator(seed)
+        width = cls.width
         return cls(
-            w1=weights(1, 16),
-            b1=np.zeros((1, 16), dtype=np.float64),
-            w2=weights(16, 16),
-            b2=np.zeros((1, 16), dtype=np.float64),
-            w3=weights(16, 1),
+            w1=_weights(rng, 1, width),
+            b1=np.zeros((1, width), dtype=np.float64),
+            w2=_weights(rng, width, width),
+            b2=np.zeros((1, width), dtype=np.float64),
+            w3=_weights(rng, width, 1),
             b3=np.zeros((1, 1), dtype=np.float64),
         )
 
@@ -110,11 +116,11 @@ class NN001:
         self._validate_parameters()
 
     def _validate_parameters(self) -> None:
-        _check("w1", self.w1, (1, 16))
-        _check("b1", self.b1, (1, 16))
-        _check("w2", self.w2, (16, 16))
-        _check("b2", self.b2, (1, 16))
-        _check("w3", self.w3, (16, 1))
+        _check("w1", self.w1, (1, self.width))
+        _check("b1", self.b1, (1, self.width))
+        _check("w2", self.w2, (self.width, self.width))
+        _check("b2", self.b2, (1, self.width))
+        _check("w3", self.w3, (self.width, 1))
         _check("b3", self.b3, (1, 1))
 
     def forward(self, inputs: ArrayLike) -> ForwardPass:
@@ -156,3 +162,66 @@ class NN001:
         for name, gradient in gradients.items():
             _check(f"{name} gradient", gradient, getattr(self, name).shape)
         return loss, gradients
+
+
+class Compact(NN001):
+    """Width control with the same two-layer equations as NN-001."""
+
+    width = 8
+
+
+@dataclass(frozen=True, eq=False)
+class ShallowPass:
+    hidden: Matrix
+    output: Matrix
+
+
+@dataclass(frozen=True, eq=False)
+class Shallow:
+    """One four-unit tanh layer for the 13-parameter capacity control."""
+
+    w1: Matrix
+    b1: Matrix
+    w2: Matrix
+    b2: Matrix
+
+    @classmethod
+    def initialize(cls, seed: int = 42) -> "Shallow":
+        rng = _generator(seed)
+        return cls(_weights(rng, 1, 4), np.zeros((1, 4)), _weights(rng, 4, 1), np.zeros((1, 1)))
+
+    def __post_init__(self) -> None:
+        self._validate_parameters()
+
+    def _validate_parameters(self) -> None:
+        _check("w1", self.w1, (1, 4))
+        _check("b1", self.b1, (1, 4))
+        _check("w2", self.w2, (4, 1))
+        _check("b2", self.b2, (1, 1))
+
+    def forward(self, inputs: ArrayLike) -> ShallowPass:
+        x = _batch("input", inputs)
+        self._validate_parameters()
+        hidden = np.tanh(_affine(x, self.w1, self.b1, "hidden layer"))
+        return ShallowPass(hidden, _affine(hidden, self.w2, self.b2, "output"))
+
+    def loss_and_gradients(
+        self, inputs: ArrayLike, targets: ArrayLike
+    ) -> tuple[float, dict[str, Matrix]]:
+        x = _batch("input", inputs)
+        state = self.forward(x)
+        errors = _residuals(state.output, targets)
+        loss = _mse(errors)
+        with np.errstate(over="raise", invalid="raise", under="ignore"):
+            d2 = errors * (2.0 / len(x))
+            d1 = (d2 @ self.w2.T) * (1.0 - state.hidden**2)
+            gradients = {
+                "w1": x.T @ d1, "b1": d1.sum(axis=0, keepdims=True),
+                "w2": state.hidden.T @ d2, "b2": d2.sum(axis=0, keepdims=True),
+            }
+        for name, gradient in gradients.items():
+            _check(f"{name} gradient", gradient, getattr(self, name).shape)
+        return loss, gradients
+
+
+Network = NN001 | Shallow

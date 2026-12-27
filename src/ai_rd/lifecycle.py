@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .neural import NN001, Matrix
+from .neural import Compact, NN001, Network, Shallow, Matrix
 from .optimization import _checked_loss, _loss, mini_batch_pass
 from .training import Standardizer, TrainingData
 
@@ -49,7 +49,7 @@ class Epoch(NamedTuple):
 
 @dataclass(frozen=True)
 class TrainingResult:
-    network: NN001
+    network: Network
     best_epoch: int
     history: tuple[Epoch, ...]
     stop_reason: str
@@ -71,14 +71,15 @@ def _fingerprint(*arrays: Matrix) -> str:
     return digest.hexdigest()
 
 
-def _copy(network: NN001) -> NN001:
-    return NN001(**{name: param.copy() for name, param in vars(network).items()})
+def _copy(network: Network) -> Network:
+    return type(network)(**{name: param.copy() for name, param in vars(network).items()})
 
 
 def _save(path: Path, result: TrainingResult) -> None:
     """Replace a checkpoint only after the complete archive has been written."""
     metadata = {
         "format": "nn001-v1",
+        "architecture": type(result.network).__name__,
         "config": asdict(result.config),
         "x_scaler": asdict(result.x_scaler),
         "y_scaler": asdict(result.y_scaler),
@@ -109,7 +110,11 @@ def load_checkpoint(path: str | Path) -> TrainingResult:
         meta = json.loads(archive["metadata"].item())
         if meta["format"] != "nn001-v1":
             raise ValueError("unsupported NN-001 checkpoint format")
-        network = NN001(**{f.name: archive[f.name] for f in fields(NN001)})
+        classes = {cls.__name__: cls for cls in (NN001, Compact, Shallow)}
+        model = classes.get(meta.get("architecture", "NN001"))
+        if model is None:
+            raise ValueError("unknown checkpoint architecture")
+        network = model(**{f.name: archive[f.name] for f in fields(model)})
         rows = archive["history"]
     if (
         rows.ndim != 2 or rows.shape[1] != 3 or not len(rows)
@@ -141,7 +146,7 @@ def train(
     data: TrainingData,
     *,
     config: TrainingConfig = TrainingConfig(),
-    initial_network: NN001 | None = None,
+    initial_network: Network | None = None,
     checkpoint_path: str | Path | None = None,
 ) -> TrainingResult:
     """Return the lowest-validation-MSE model, including the epoch-zero baseline."""
