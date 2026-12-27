@@ -12,12 +12,14 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     grant = commands.add_parser("grant", help="authorize the current AI_RD checkout in VS Code")
     capabilities = grant.add_mutually_exclusive_group()
+    capabilities.add_argument("--youtube", metavar="@HANDLE", help="allow reviewed playback from one channel")
     capabilities.add_argument("--research", action="store_true", help="grant bundled sample inspection only")
     capabilities.add_argument("--microphone", action="store_true", help="allow explicitly started short recordings")
     capabilities.add_argument("--memory", choices=("read", "write"),
                               help="grant memory access only. Write includes verified task history")
     revoke = commands.add_parser("revoke", help="invalidate all local permissions including active work")
     scopes = revoke.add_mutually_exclusive_group()
+    scopes.add_argument("--youtube", action="store_true", help="stop and disable YouTube playback")
     scopes.add_argument("--research", action="store_true", help="revoke sample inspection only")
     scopes.add_argument("--memory", action="store_true", help="revoke memory access only")
     scopes.add_argument("--microphone", action="store_true", help="stop and disable microphone access")
@@ -39,8 +41,10 @@ def main() -> int:
     for command in (chat, plan, voice):
         command.add_argument("--planner", choices=("auto", "offline", "apple"), default="auto",
                              help="auto with fallback, deterministic offline, or strict Apple")
-        command.add_argument("--timeout", type=float, default=20, help="seconds per task phase, maximum 120")
+        command.add_argument("--timeout", type=float,
+                             help="seconds per phase (default 20, YouTube startup 60, maximum 120)")
     commands.add_parser("status", help="show local permission and recent UTC audit events")
+    commands.add_parser("browsers", help="discover local browser bundles without starting them")
     cancel = commands.add_parser("cancel", help="request cancellation of the active task")
     cancel.add_argument("task", help="task ID printed by run")
     run = commands.add_parser("run", help="execute a supported offline workspace request")
@@ -62,8 +66,23 @@ def main() -> int:
         user = authenticate()
         home = Path(user.pw_dir)
         journal = Journal(home / "Library/Application Support/FRIDAY")
-        if args.command == "memory":
+        if args.command == "browsers":
+            from .chrome import installed
+            entries = list(installed())
+            if not entries:
+                print("No known browser bundles detected")
+            for name, path in entries:
+                support = ("YouTube candidate, signature checked before launch"
+                           if name == "Google Chrome" else "unsupported")
+                print(f"{path} • {support}")
+        elif args.command == "memory":
             memory_cli.run(args, journal)
+        elif args.command == "grant" and args.youtube is not None:
+            journal.grant_youtube(workspace_identity(), args.youtube)
+            print("FRIDAY authorized reviewed YouTube playback for", args.youtube.lower())
+        elif args.command == "revoke" and args.youtube:
+            journal.revoke_youtube()
+            print("FRIDAY YouTube access revoked. Active playback stops on its next check.")
         elif args.command == "grant" and args.microphone:
             journal.grant_microphone(workspace_identity())
             print("FRIDAY microphone grant active. Microphone OFF until you press Enter in voice mode.")
@@ -100,6 +119,8 @@ def main() -> int:
             microphone = journal.microphone_permission()
             enabled = microphone and microphone[0] == workspace_identity()
             print("Microphone grant •", "active" if enabled else "inactive")
+            youtube = journal.youtube_permission()
+            print("YouTube •", youtube[1] if youtube and youtube[0] == workspace_identity() else "disabled")
             for at, task, state, detail in events:
                 print(at, "UTC", task or "-", state, detail)
         elif args.command == "cancel":

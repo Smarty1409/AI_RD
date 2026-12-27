@@ -57,6 +57,10 @@ class Journal:
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 workspace TEXT NOT NULL, generation TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS youtube (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                workspace TEXT NOT NULL, channel TEXT NOT NULL, generation TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS memory_access (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 scope TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('read','write')),
@@ -100,6 +104,22 @@ class Journal:
     def microphone_permission(self):
         return self.db.execute("SELECT workspace,generation FROM microphone").fetchone()
 
+    def grant_youtube(self, identity, channel):
+        from .planning import channel_handle
+        handle = channel_handle(channel)
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO youtube VALUES(1,?,?,?)",
+                            (identity, handle, uuid4().hex))
+            self.log(None, "granted", "Allow reviewed YouTube playback for " + handle)
+
+    def youtube_permission(self):
+        return self.db.execute("SELECT workspace,channel,generation FROM youtube").fetchone()
+
+    def revoke_youtube(self):
+        with self.db:
+            self.db.execute("DELETE FROM youtube")
+            self.log(None, "revoked", "YouTube playback disabled")
+
     def revoke_microphone(self):
         with self.db:
             self.db.execute("DELETE FROM microphone")
@@ -112,6 +132,7 @@ class Journal:
                 self.db.execute("DELETE FROM permission")
                 self.db.execute("DELETE FROM memory_access")
                 self.db.execute("DELETE FROM microphone")
+                self.db.execute("DELETE FROM youtube")
             self.log(None, "revoked", "Removed sample permission" if samples_only
                      else "Removed local permissions")
 

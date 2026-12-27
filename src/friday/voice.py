@@ -92,7 +92,8 @@ def preview(args, flow, text):
         reply(args, flow, result.replace("AI_RD", "A I R D"))
         return
     describe(result)
-    summary = ", then ".join(ACTIONS[key] for key in result.plan.intents)
+    summary = ("play the latest eligible YouTube video from the channel on screen"
+               if result.plan.channel else ", then ".join(ACTIONS[key] for key in result.plan.intents))
     if sys.stdin.isatty() and sys.stdout.isatty():
         print("FRIDAY • Check the transcript and plan. Type run to approve or cancel to discard.")
         reply(args, flow, f"Shall I {summary}? Type run to approve.")
@@ -105,7 +106,7 @@ def confirm(args, flow):
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise Stop("denied", "Approval requires an interactive terminal")
     pending = flow.pending
-    results = flow.confirm()
+    results = flow.confirm(keyboard=True)
     print("FRIDAY • Verified all steps.", *results, sep="\n", flush=True)
     message = "All steps verified."
     if pending.plan.intents == ("open",):

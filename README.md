@@ -3,6 +3,19 @@
 FRIDAY is the user-facing name of Aryan's local AI research system. AI_RD
 is the repository and NN-001 is its neural-network research project.
 
+## YouTube playback · Stage 13
+
+Preview the request locally before granting any browser access.
+
+```sh
+.venv/bin/friday browsers
+.venv/bin/friday plan "Find Techno Gamerz's latest YouTube video and play it."
+```
+
+The [browser guide](docs/stage13.md) covers one-channel authorization,
+keyboard approval, playback verification and cancellation. The initial
+adapter uses a separate Google Chrome window on macOS.
+
 ## Local English voice · Stage 12
 
 On a supported Mac, try a recorded command without opening the microphone.

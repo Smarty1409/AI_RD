@@ -7,6 +7,7 @@ import os
 import sqlite3
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -76,7 +77,8 @@ class Preview:
 def grants(log, plan):
     editor = any(k in ("check", "open") for k in plan.intents)
     samples = any(k in SAMPLES for k in plan.intents)
-    return (log.permission() if editor else None, log.sample_permission() if samples else None)
+    return (log.permission() if editor else None, log.sample_permission() if samples else None,
+            log.youtube_permission() if plan.channel else None)
 
 
 def authorize_plan(log, preview):
@@ -85,13 +87,16 @@ def authorize_plan(log, preview):
     steps = preview.plan.steps()
     if grants(log, preview.plan) != preview.grants:
         raise Stop("revoked", "Permission changed after preview. Request a new plan")
-    editor, research = preview.grants
+    editor, research, media = preview.grants
     for step in steps:
         if step.tool in ("vscode.preflight", executor.TOOL) and step.target == "AI_RD":
             executor.authorize(executor.Action(executor.TOOL, executor.ROOT), editor)
         elif step.tool == "research.inspect" and step.target in SAMPLES:
             if not research or research[0] != executor.workspace_identity():
                 raise Stop("denied", "Sample inspection needs a separate 'friday grant --research'")
+        elif step.tool == "youtube.play_latest" and step.target == preview.plan.channel:
+            if not media or media[:2] != (executor.workspace_identity(), step.target):
+                raise Stop("denied", "Review the exact channel before using 'friday grant --youtube @handle'")
         else:
             raise Stop("denied", "Unknown tool or target")
 
@@ -99,8 +104,10 @@ def authorize_plan(log, preview):
 class Workflow:
     """Per-conversation state. Only canonical plan and action events go to disk."""
 
-    def __init__(self, runner, *, model=None, strict=False, timeout=20, canceled=lambda: False,
+    def __init__(self, runner, *, model=None, strict=False, timeout=None, canceled=lambda: False,
                  started=None):
+        self.media_timeout = 60 if timeout is None else timeout
+        timeout = 20 if timeout is None else timeout
         if not math.isfinite(timeout) or not 0 < timeout <= 120:
             raise Stop("denied", "Timeout must be greater than zero and at most 120 seconds")
         self.runner, self.log = runner, runner.journal
@@ -111,8 +118,9 @@ class Workflow:
         self.results = []
 
     @contextmanager
-    def _active(self, task, *, confirming=False):
-        deadline = time.monotonic() + self.timeout
+    def _active(self, task, *, confirming=False, playback=False):
+        # The media adapter enforces the ordinary startup deadline separately.
+        deadline = time.monotonic() + (self.media_timeout + 7200 if playback else self.timeout)
         log = self.log
 
         def guard():
@@ -187,7 +195,7 @@ class Workflow:
                     self.log.finish(task, "clarify", draft.question())
                     self.question = draft
                     return draft.question()
-                plan = Plan(draft.intents)
+                plan = Plan(draft.intents, draft.channel)
                 plan.steps()
                 self.context.validate(recall)
                 preview = Preview(task, plan, draft.source, grants(self.log, plan), time.monotonic()+300,
@@ -198,7 +206,7 @@ class Workflow:
                 self.pending = preview
             return preview
 
-    def confirm(self):
+    def confirm(self, *, keyboard=False):
         preview = self.pending
         if not preview:
             raise Stop("denied", "No plan awaiting confirmation")
@@ -207,7 +215,10 @@ class Workflow:
         self.dispatched = False
         self.in_progress = None
         task, log = preview.task, self.log
-        with self._active(task, confirming=True) as check:
+        media = bool(preview.plan.channel)
+        with self._active(task, confirming=True, playback=media) as check:
+            if media and (keyboard is not True or not sys.stdin.isatty() or not sys.stdout.isatty()):
+                raise Stop("denied", "YouTube requires typing run in an interactive terminal after review")
             if time.monotonic() >= preview.expires:
                 raise Stop("denied", "Plan expired. Request a new preview")
             recorded = log.db.execute("SELECT detail FROM events WHERE task=? AND state='planned'",
@@ -236,6 +247,15 @@ class Workflow:
                     self.in_progress = step.id
                     if step.tool == "research.inspect":
                         detail = inspect_sample(step.target, guard)
+                    elif step.tool == "youtube.play_latest":
+                        from .youtube import play
+
+                        def verified(evidence):
+                            with log.db:
+                                guard()
+                                log.log(task, "playing", evidence)
+
+                        detail = play(log.directory, step.target, guard, self.media_timeout, verified)
                     else:
                         dry = step.tool == "vscode.preflight"
                         _, detail = self.runner.workspace(task, guard, dry, dispatched)
@@ -252,12 +272,13 @@ class Workflow:
                 with log.db:
                     log.db.execute("BEGIN IMMEDIATE")
                     guard()
-                    Memory(log).completed(preview.plan.intents, preview.history_access)
+                    if not media:
+                        Memory(log).completed(preview.plan.intents, preview.history_access)
                     log.finish(task, "succeeded", f"Verified all {len(steps)} steps")
             except (Stop, OSError, ValueError, subprocess.SubprocessError) as exc:
                 # Recovery always creates a new preview. Never replay a completed step
                 # or guess whether an editor launch took effect.
-                if not preview.recall and not self.dispatched and (
+                if not media and not preview.recall and not self.dispatched and (
                     not isinstance(exc, Stop) or exc.state in ("failed", "denied")
                 ):
                     self.remaining = preview.plan.intents[len(self.results):]

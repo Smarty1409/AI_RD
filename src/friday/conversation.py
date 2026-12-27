@@ -12,6 +12,10 @@ from .workflow import Preview, Workflow
 
 def describe(preview):
     print(f"Plan {preview.task} • {preview.source}")
+    if preview.plan.channel:
+        print(f"  1. Search YouTube for {preview.plan.channel}, verify the channel, and play the "
+              "latest eligible upload in a separate Chrome window. This requires internet access.")
+        return
     for step, key in zip(preview.plan.steps(), preview.plan.intents, strict=True):
         after = f" (after step {step.depends_on[0]})" if step.depends_on else ""
         print(f"  {step.id}. {OPERATIONS[key][2]}{after}")
@@ -24,6 +28,9 @@ def chat(flow, *, reset_interrupt=lambda: None):
             flow.discard()
             return 130
         try:
+            if flow.pending and flow.pending.plan.channel and sys.stdin.isatty():
+                import termios
+                termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
             text = input("You › " if sys.stdin.isatty() else "").strip()
         except (EOFError, KeyboardInterrupt):
             flow.discard()
@@ -40,6 +47,7 @@ def chat(flow, *, reset_interrupt=lambda: None):
             continue
         if response in ("help", "what can you do?"):
             print("FRIDAY • Try 'Check AI_RD, then open it' or 'Summarize the pendulum sample'.")
+            print("For YouTube, try 'Play the latest YouTube video from @handle'. Review and type run.")
             print("With memory access, try 'What do you remember?' or 'Repeat my last task'.")
             print("Use run to confirm the displayed steps, retry to preview safe remaining work,")
             print("results for the last attempt, or Ctrl-C during an active task to stop it.")
@@ -51,7 +59,7 @@ def chat(flow, *, reset_interrupt=lambda: None):
             if chat_command(flow, response):
                 continue
             if response in ("run", "confirm", "yes"):
-                results = flow.confirm()
+                results = flow.confirm(keyboard=response == "run")
                 print("FRIDAY • Verified all steps.", *results, sep="\n")
             else:
                 reply = flow.prepare(text)

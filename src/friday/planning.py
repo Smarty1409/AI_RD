@@ -19,6 +19,41 @@ QUESTIONS = {
     "which_sample": "Which sample should I inspect? Choose pendulum or sine.",
 }
 
+# Deliberately separate from OPERATIONS: a model proposal or a memory record
+# cannot introduce an external destination. Never guess a handle from a name.
+TECHNO = "@technogamerzofficial"
+HANDLE = re.compile(r"@[a-z0-9][a-z0-9._-]{1,28}[a-z0-9]", re.ASCII)
+CHANNEL = r"(techno gamerz|@[a-z0-9._-]+)"
+MEDIA = (
+    rf"play {CHANNEL}'s latest (?:youtube )?video",
+    rf"find {CHANNEL}'s latest (?:youtube )?video and play it",
+    rf"play (?:the )?latest (?:youtube )?video (?:from|by|on) {CHANNEL}",
+    rf"find and play (?:the )?latest (?:youtube )?video (?:from|by) {CHANNEL}",
+)
+
+
+def channel_handle(value):
+    if (type(value) is not str or not value.isascii() or not HANDLE.fullmatch(value.lower())
+            or ".." in value):
+        raise Stop("denied", "Specify one exact ASCII YouTube @handle, 3–30 characters")
+    return value.lower()
+
+
+def media_channel(request):
+    text = request.replace("’", "'")
+    if not text.isascii() or not text.isprintable() or len(text) > 400:
+        return None
+    text = " ".join(text.lower().strip().rstrip(".!?").split())
+    text = re.sub(r"^(?:friday,? )?(?:please )?", "", text)
+    for pattern in MEDIA:
+        match = re.fullmatch(pattern, text)
+        if match:
+            name = match[1]
+            return TECHNO if name == "techno gamerz" else channel_handle(name)
+    if re.search(r"\b(?:youtube|video|videos)\b", text) and "play" in text:
+        raise Stop("clarify", "Which exact channel? Try 'Play the latest YouTube video from @handle'")
+    return None
+
 
 @dataclass(frozen=True)
 class Step:
@@ -31,8 +66,14 @@ class Step:
 @dataclass(frozen=True)
 class Plan:
     intents: tuple[str, ...]
+    channel: str | None = None
 
     def steps(self) -> tuple[Step, ...]:
+        if self.channel is not None:
+            if (type(self.intents) is not tuple or self.intents != ("youtube",)
+                    or channel_handle(self.channel) != self.channel):
+                raise Stop("denied", "Only a standalone reviewed YouTube request is supported")
+            return (Step(1, "youtube.play_latest", self.channel, ()),)
         if (type(self.intents) is not tuple or not 1 <= len(self.intents) <= 4
                 or any(type(k) is not str or k not in OPERATIONS for k in self.intents)
                 or len(set(self.intents)) != len(self.intents)):
@@ -48,6 +89,7 @@ class Plan:
 class Draft:
     intents: tuple[str, ...]
     source: str
+    channel: str | None = None
 
     def question(self):
         return next((QUESTIONS[k] for k in self.intents if k in QUESTIONS), None)
@@ -177,6 +219,9 @@ def validate_reply(reply):
 
 def interpret(request, guard, model: Planner | None = None, *, strict=False):
     """The offline reading constrains the model. No provider can create a new target."""
+    channel = media_channel(request)
+    if channel:
+        return Draft(("youtube",), "offline", channel)
     text = normalize(request)
     try:
         local = OfflinePlanner().propose(request, guard)
