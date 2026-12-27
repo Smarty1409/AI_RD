@@ -1,12 +1,12 @@
 """Select on validation data, then evaluate the selected fit on unseen inputs."""
 
 import math
-import random
 import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
 from .analysis import load_pairs
+from .analysis import split_indices as _split
 from .regression import Model, fit
 
 
@@ -64,27 +64,6 @@ def _score(actual: list[float], predicted: list[float]) -> Scores:
     square = ratio * ratio
     r2 = 1 - square if math.isfinite(square) else None
     return Scores(mae, rmse, r2)
-
-
-def _split(xs: list[float], seed: int) -> tuple[list[int], list[int], list[int]]:
-    # Keep replicate measurements together. Sorting makes group membership
-    # independent of input file order. Never use targets to create the split.
-    groups = sorted(set(xs))
-    if len(groups) < 5:
-        raise ValueError("comparison requires at least 5 distinct input values")
-    random.Random(seed).shuffle(groups)
-    size = max(1, round(len(groups) * 0.15))
-    test_inputs = set(groups[:size])
-    validation_inputs = set(groups[size : 2 * size])
-    train, validation, test = [], [], []
-    for index, x in enumerate(xs):
-        if x in test_inputs:
-            test.append(index)
-        elif x in validation_inputs:
-            validation.append(index)
-        else:
-            train.append(index)
-    return train, validation, test
 
 
 def compare_csv(

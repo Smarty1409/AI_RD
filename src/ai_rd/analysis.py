@@ -2,6 +2,7 @@
 
 import csv
 import math
+import random
 import statistics
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,6 +89,27 @@ def load_pairs(path: Path, x: str, y: str) -> tuple[list[float], list[float]]:
     if not xs:
         raise ValueError("no observations below the CSV header")
     return xs, ys
+
+
+def split_indices(xs: list[float], seed: int) -> tuple[list[int], list[int], list[int]]:
+    # Keep replicate measurements together. Sorting makes group membership
+    # independent of input file order. Never use targets to create the split.
+    groups = sorted(set(xs))
+    if len(groups) < 5:
+        raise ValueError("comparison requires at least 5 distinct input values")
+    random.Random(seed).shuffle(groups)
+    size = max(1, round(len(groups) * 0.15))
+    test_inputs = set(groups[:size])
+    validation_inputs = set(groups[size : 2 * size])
+    train, validation, test = [], [], []
+    for index, x in enumerate(xs):
+        if x in test_inputs:
+            test.append(index)
+        elif x in validation_inputs:
+            validation.append(index)
+        else:
+            train.append(index)
+    return train, validation, test
 
 
 def _summarize(name: str, values: list[float]) -> ColumnSummary:

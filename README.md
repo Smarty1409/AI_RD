@@ -92,4 +92,36 @@ filenames and column names because they can appear in reports or diagnostics.
 
 Architecture decisions cover [CSV inspection](docs/decisions/0001-local-csv-inspection.md)
 and [regression evaluation](docs/decisions/0002-regression-evaluation.md).
-The next planned milestone is a custom neural network.
+
+## NN-001 research — Stage 1
+
+The optional NumPy path prepares Float64 training and validation columns.
+Install both extras to run its tests alongside the original CLI and regression
+suite. With only the test extra, the NumPy-specific tests skip if NumPy is absent.
+
+```sh
+.venv/bin/python -m pip install -e '.[neural,test]'
+.venv/bin/python -m pytest -q -W error
+```
+
+Run this Python example from the repository root.
+
+```python
+from pathlib import Path
+from ai_rd.analysis import load_pairs
+from ai_rd.training import prepare_training
+
+x, y = load_pairs(Path("examples/pendulum.csv"), "length_m", "period_s")
+data = prepare_training(x, y, seed=42)
+print(data.train.x.shape, data.validation.x.shape)  # (6, 1) (2, 1)
+print(data.y_scaler.inverse(data.validation.y))    # seconds
+```
+
+Only training rows determine the population mean and standard deviation for
+each column. A constant target uses unit scale. Both partitions use those
+frozen statistics. Arrays are independent read-only copies. The returned
+object contains no test rows. Keep the source row order and seed fixed when
+recovering the held-out indices with `ai_rd.analysis.split_indices`.
+
+The [research protocol](docs/nn-001.md) covers later stages. Forward
+propagation, training and neural predictions are still pending.
