@@ -1,12 +1,14 @@
 import json
 import math
+import random
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from ai_rd.comparison import compare_csv
+from ai_rd import comparison
+from ai_rd.comparison import _score, _split, compare_csv
 from ai_rd.regression import fit
 
 
@@ -93,6 +95,105 @@ def test_constant_target_and_smallest_supported_split(tmp_path):
     assert result.test.r2 is None
     assert result.test.rmse == 0
     assert all(scores.r2 is None for scores in result.validation.values())
+
+
+def test_r2_uses_variance_even_if_target_mean_rounds_to_one_observation():
+    scores = _score([1e16, 1e16 + 2], [1e16, 1e16])
+    assert scores.r2 == pytest.approx(-1)
+
+
+def test_finite_scores_with_overflowing_sum_of_squares():
+    scores = _score([1e308, -1e308] * 3, [0.0] * 6)
+    assert scores.mae == scores.rmse == 1e308
+    assert scores.r2 == pytest.approx(0)
+
+
+def test_single_overflowing_residual_with_representable_aggregate_errors():
+    scores = _score([1e308, 0, 0, 0], [-1e308, 0, 0, 0])
+    assert scores.mae == 5e307
+    assert scores.rmse == 1e308
+    assert scores.r2 == pytest.approx(1 - 16 / 3)
+    with pytest.raises(ValueError, match="rescale"):
+        _score([1e308], [-1e308])
+
+
+def test_unrepresentable_r2_does_not_prevent_ranking_by_rmse(tmp_path):
+    xs = list(range(21))
+    ys = [2 * x + 3 for x in xs]
+    for j, i in enumerate(_split(xs, 42)[1]):
+        ys[i] = j * 1e-190
+    path = write_pairs(tmp_path / "tiny.csv", zip(xs, ys))
+    report = compare_csv(path, "x", "y")
+    assert len(report.validation) == 3
+    assert all(s.r2 is None and math.isfinite(s.rmse) for s in report.validation.values())
+
+
+def test_large_finite_targets_do_not_overflow_regression(tmp_path):
+    path = write_pairs(tmp_path / "large.csv", ((x, (x - 10) * 1e307) for x in range(21)))
+    report = compare_csv(path, "x", "y", predict=14.5)
+    assert report.model.family == "linear"
+    assert report.prediction.predicted == pytest.approx(4.5e307)
+    assert report.test.r2 == pytest.approx(1)
+
+
+@pytest.mark.parametrize("seed", [0, 7, 42, 1234])
+def test_all_partitions_are_disjoint_and_ignore_row_order(seed):
+    xs = [float(i) for i in range(37) for _ in range(1 + i % 4)]
+    parts = _split(xs, seed)
+    assert sorted(i for part in parts for i in part) == list(range(len(xs)))
+    groups = [{xs[i] for i in part} for part in parts]
+    assert all(groups) and sum(map(len, groups)) == len(set(xs))
+    reverse = xs[::-1]
+    assert groups == [{reverse[i] for i in part} for part in _split(reverse, seed)]
+
+
+def test_only_training_rows_reach_each_fit(tmp_path, monkeypatch):
+    xs = [float(i) for i in range(40) for _ in range(2)]
+    ys = [v * v + i % 2 for i, v in enumerate(xs)]
+    train, validation, test = _split(xs, 7)
+    calls = []
+
+    def trace(family, inputs, targets):
+        calls.append(family)
+        assert inputs == [xs[i] for i in train]
+        assert targets == [ys[i] for i in train]
+        return fit(family, inputs, targets)
+
+    monkeypatch.setattr(comparison, "fit", trace)
+    path = write_pairs(tmp_path / "paired.csv", zip(xs, ys))
+    result = compare_csv(path, "x", "y", seed=7)
+    assert sorted(calls) == ["linear", "quadratic", "square-root"]
+    assert result.validation_rows == len(validation)
+    assert [(p.x, p.actual) for p in result.held_out] == [(xs[i], ys[i]) for i in test]
+
+
+def test_prediction_argument_rejects_silent_underflow(tmp_path):
+    path = write_pairs(tmp_path / "pairs.csv", ((x, x) for x in range(10)))
+    result = subprocess.run(
+        [sys.executable, "-m", "ai_rd", "compare", path, "--x", "x", "--y", "y",
+         "--predict", "-1e-999"],
+        text=True, capture_output=True, timeout=10,
+    )
+    assert result.returncode == 2
+    assert "underflow" in result.stderr
+    assert not result.stdout
+
+
+def test_noisy_quadratic_and_out_of_family_extrapolation(tmp_path):
+    xs = [4 * i / 79 for i in range(80)]
+    rng = random.Random(3042)
+    noisy = ((x, 2 + x - 0.5 * x**2 + rng.gauss(0, 0.25)) for x in xs)
+    path = write_pairs(tmp_path / "noisy.csv", noisy)
+    result = compare_csv(path, "x", "y")
+    assert result.model.family == "quadratic"
+    assert 0 < result.test.rmse < 0.5
+
+    # Good scores within [0, 4] do not guarantee extrapolation accuracy.
+    path = write_pairs(tmp_path / "exponential.csv", ((x, math.exp(x)) for x in xs))
+    result = compare_csv(path, "x", "y", predict=6)
+    assert result.test.r2 > 0.95
+    assert result.prediction.extrapolation
+    assert result.prediction.predicted < math.exp(6) / 2
 
 
 def test_comparison_cli_preserves_json_and_reports_extrapolation():

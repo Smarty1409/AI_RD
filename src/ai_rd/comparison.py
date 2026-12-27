@@ -43,18 +43,26 @@ class Comparison:
 
 def _score(actual: list[float], predicted: list[float]) -> Scores:
     errors = [abs(a - p) for a, p in zip(actual, predicted, strict=True)]
+    factor = 1.0
     if not all(map(math.isfinite, errors)):
+        # An individual difference can overflow even when its RMS is finite.
+        factor = 2.0
+        errors = [abs(a / 2 - p / 2) for a, p in zip(actual, predicted, strict=True)]
+    mae = statistics.mean(errors) * factor
+    # Normalize before squaring. Even the Euclidean norm can overflow when
+    # the final RMS is representable. pstdev avoids subtracting a rounded mean.
+    peak = max(errors)
+    rmse = 0.0
+    if peak:
+        mean_square = math.fsum((e / peak) ** 2 for e in errors) / len(errors)
+        rmse = peak * math.sqrt(mean_square) * factor
+    if not math.isfinite(rmse):
         raise ValueError("rescale target values before computing errors")
-    mae = statistics.mean(errors)
-    error_norm = math.hypot(*errors)
-    rmse = error_norm / math.sqrt(len(errors))
-    mean = statistics.mean(actual)
-    total_norm = math.hypot(*(v - mean for v in actual))
-    r2 = 1 - (error_norm / total_norm) ** 2 if total_norm else None
-    if not math.isfinite(error_norm) or not math.isfinite(total_norm) or (
-        r2 is not None and not math.isfinite(r2)
-    ):
-        raise ValueError("rescale target values before computing scores")
+    deviation = statistics.pstdev(actual)
+    ratio = rmse / deviation if deviation else math.inf
+    # An undefined or unrepresentable R² must not disqualify a finite RMSE.
+    square = ratio * ratio
+    r2 = 1 - square if math.isfinite(square) else None
     return Scores(mae, rmse, r2)
 
 

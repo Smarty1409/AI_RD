@@ -41,7 +41,9 @@ the square-root model is skipped. The report lists skipped models and reasons.
 2. The model with the lowest validation root mean squared error (RMSE) wins.
    Numerical ties favor linear, then square-root, then quadratic.
 3. Only the winner is evaluated on the test rows. MAE and RMSE are in Y units.
-   R² can be negative and is undefined for constant targets or a single row.
+   R² can be negative. It is reported as undefined for constant targets,
+   a single row or a ratio outside the floating-point range. The last case
+   still permits selection by finite RMSE.
    Text shows up to five test predictions. JSON includes **all held-out X and
    Y measurements** alongside predictions, so treat it as data when sharing.
 4. Optional `--predict X` evaluates that same model at a supplied value. Values
@@ -49,12 +51,16 @@ the square-root model is skipped. The report lists skipped models and reasons.
    winner cannot predict at a negative X.
 
 The equation uses `z = (feature(X) - center) / scale`, where the feature is
-√X for square-root regression and X otherwise. Use the full-precision JSON
-model fields to calculate `intercept + z * (slope + z * curvature)`.
+√X for square-root regression and X otherwise. The displayed equation is
+rounded. To reproduce predictions, use `Model(**report["model"]).predict(x)`
+from `ai_rd.regression` with the parsed JSON report. The model includes
+`intercept_correction` to retain the low-order part of a rounded intercept.
 
 Use this split for independent measurements. Time series and data grouped by
 subject need a different split. Choose a seed before running the comparison.
 Picking a seed based on test scores compromises the held-out evaluation.
+The winner can still fit poorly. See the [verification results](docs/verification-v0.2.0.md)
+for examples involving noise and extrapolation.
 
 ## Input and results
 
@@ -62,6 +68,8 @@ Picking a seed based on test scores compromises the held-out evaluation.
   Column names are case-sensitive, nonempty and unique after trimming.
 - Choose two distinct columns. Each must contain finite numbers. Additional
   columns can contain text. Every record must match the header width.
+- Values use binary64 precision. Nonzero inputs that round to zero are
+  rejected. Rescale before loading if nearby X values round to the same float.
 - Empty lines between records are ignored. Missing or invalid measurements
   stop the inspection. No observations are imputed or silently dropped.
 - The inspector accepts 1–10,000 observations. It reports count, minimum,

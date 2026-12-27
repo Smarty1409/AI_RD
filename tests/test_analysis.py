@@ -70,6 +70,7 @@ def test_correlation_is_scale_independent(tmp_path, scale):
         (b"x,y\n1,nan", "finite number"),
         (b"x,y\n-inf,2", "finite number"),
         (b"x,y\n1,1e999", "finite number"),
+        (b"x,y\n1,-1e-999", "underflow"),
         (b'x,y\n1,"2', "invalid CSV"),
         (b"x,y\n1,\xff", "UTF-8"),
         (b"x,y\n1.7e308,0\n-1.7e308,1", "rescale column"),

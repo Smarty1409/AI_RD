@@ -26,13 +26,26 @@ class Inspection:
     pearson_r: float | None
 
 
+def parse_number(text: str) -> float:
+    """Parse a CSV cell or prediction argument without silently rounding to zero."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise ValueError("expected a number") from None
+    if value == 0:
+        mantissa = text.lower().partition("e")[0]
+        if any(c.isdecimal() and int(c) != 0 for c in mantissa):
+            raise ValueError("numeric underflow, rescale values")
+    return value
+
+
 def _number(cell: str, column: str, line: int) -> float:
     if not cell.strip():
         raise ValueError(f"line {line}, column {column!r}: missing value")
     try:
-        value = float(cell)
-    except ValueError:
-        raise ValueError(f"line {line}, column {column!r}: expected a number") from None
+        value = parse_number(cell)
+    except ValueError as exc:
+        raise ValueError(f"line {line}, column {column!r}: {exc}") from exc
     if not math.isfinite(value):
         raise ValueError(f"line {line}, column {column!r}: expected a finite number")
     return value

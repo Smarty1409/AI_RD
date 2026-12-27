@@ -15,6 +15,7 @@ class Model:
     intercept: float
     slope: float
     curvature: float = 0.0
+    intercept_correction: float = 0.0
 
     def predict(self, x: float) -> float:
         if not math.isfinite(x):
@@ -24,7 +25,14 @@ class Model:
                 raise ValueError("square-root prediction requires a nonnegative input")
             x = math.sqrt(x)
         z = (x - self.center) / self.scale
-        value = self.intercept + z * (self.slope + z * self.curvature)
+        if not math.isfinite(z):
+            # Opposite signs can overflow the difference before division.
+            z = x / self.scale - self.center / self.scale
+        term = z * (self.slope + z * self.curvature)
+        try:
+            value = math.fsum((self.intercept, self.intercept_correction, term))
+        except OverflowError as exc:
+            raise ValueError("prediction out of numerical range") from exc
         if not math.isfinite(value):
             raise ValueError("prediction out of numerical range")
         return value
@@ -51,10 +59,14 @@ def fit(family: str, xs: list[float], ys: list[float]) -> Model:
     center = statistics.mean(feature)
     scale = max(abs(v - center) for v in feature)
     if not math.isfinite(scale):
-        raise ValueError("rescale the input column before fitting")
+        center = 0.0
+        scale = max(map(abs, feature))
     z = [(v - center) / scale for v in feature]
-    y_mean = statistics.mean(ys)
-    dy = [y - y_mean for y in ys]
+    # Power-of-two scaling keeps target sums and projections in range.
+    exponent = math.frexp(max(map(abs, ys)))[1]
+    scaled = [math.ldexp(y, -exponent) for y in ys]
+    y_mean = statistics.mean(scaled)
+    dy = [y - y_mean for y in scaled]
     slope, offset = statistics.linear_regression(z, dy)
     curvature = 0.0
     if family == "quadratic":
@@ -70,7 +82,11 @@ def fit(family: str, xs: list[float], ys: list[float]) -> Model:
         curvature = math.sumprod(q, residuals) / norm
         slope -= curvature * m
         offset -= curvature * b
+    # Preserve the low part of the intercept when it falls between floats.
     intercept = y_mean + offset
-    if not all(map(math.isfinite, (intercept, slope, curvature))):
-        raise ValueError("rescale the target column before fitting")
-    return Model(family, center, scale, intercept, slope, curvature)
+    correction = math.fsum((y_mean, offset, -intercept))
+    try:
+        coefficients = [math.ldexp(c, exponent) for c in (intercept, slope, curvature, correction)]
+    except OverflowError as exc:
+        raise ValueError("rescale the target column before fitting") from exc
+    return Model(family, center, scale, *coefficients)

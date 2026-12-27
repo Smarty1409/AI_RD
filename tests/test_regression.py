@@ -38,6 +38,22 @@ def test_quadratic_with_large_input_offset():
     assert model.predict(1e12 + 2.5) == pytest.approx(8.25)
 
 
+def test_large_target_offset_does_not_shift_representable_predictions():
+    # The intercept at x=1.5 is halfway between two representable floats.
+    xs = [0.0, 1.0, 2.0, 3.0]
+    ys = [1e16 + 2 * x for x in xs]
+    for family in ("linear", "quadratic"):
+        model = fit(family, xs, ys)
+        assert [model.predict(x) for x in xs] == ys
+        assert model.predict(5) == 1e16 + 10
+
+
+def test_finite_large_input_differences_during_fit_and_prediction():
+    for xs in ([-1.7e308, 1e308, 1.4e308, 1.7e308], [0, 5e307, 1e308]):
+        model = fit("linear", xs, [x / 1e308 for x in xs])
+        assert model.predict(-1.7e308) == pytest.approx(-1.7)
+
+
 @pytest.mark.parametrize(
     ("family", "xs", "ys", "message"),
     [
@@ -64,3 +80,5 @@ def test_invalid_prediction_domain_and_overflow():
         model.predict(math.nan)
     with pytest.raises(ValueError, match="range"):
         fit("quadratic", [0, 1, 2], [0, 1, 4]).predict(1e200)
+    with pytest.raises(ValueError, match="range"):
+        fit("linear", [0.0, 1.0], [1e308, 1.5e308]).predict(2)

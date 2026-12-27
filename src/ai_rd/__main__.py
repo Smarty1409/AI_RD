@@ -6,12 +6,19 @@ import logging
 from dataclasses import asdict
 from pathlib import Path
 
-from .analysis import Inspection, inspect_csv
+from .analysis import Inspection, inspect_csv, parse_number
 from .comparison import Comparison, Scores, compare_csv
 
 
 def _number(value: float | None) -> str:
     return "undefined" if value is None else f"{value:.8g}"
+
+
+def _prediction_input(text: str) -> float:
+    try:
+        return parse_number(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def _display(report: Inspection) -> None:
@@ -73,7 +80,7 @@ def main() -> int:
         command.add_argument("--json", action="store_true", help="print a JSON report")
         command.add_argument("--verbose", action="store_true", help="log progress to stderr")
     compare.add_argument("--seed", type=int, default=42, help="input split seed (default: 42)")
-    compare.add_argument("--predict", type=float, metavar="X", help="predict Y at a new X")
+    compare.add_argument("--predict", type=_prediction_input, metavar="X", help="predict Y at a new X")
     args = parser.parse_args()
 
     logging.basicConfig(

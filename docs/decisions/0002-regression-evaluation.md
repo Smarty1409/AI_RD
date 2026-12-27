@@ -17,7 +17,9 @@ in that order. Use the remaining groups for training. The full input domain
 sets square-root eligibility. Targets play no role in grouping or eligibility.
 
 Fit each candidate using only the training rows. Center its feature at the
-training mean and scale by its largest absolute deviation. For quadratic
+training mean and scale by its largest absolute deviation. If that deviation
+overflows, center at zero and use the largest training magnitude. Scale targets
+by a power of two during fitting and restore their units before scoring. For quadratic
 regression, remove the projection of z² onto the intercept and z before
 fitting the residual. Reject a numerically degenerate quadratic term.
 This keeps the one-input solvers in the Python standard library.
