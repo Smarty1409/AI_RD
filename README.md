@@ -1,7 +1,7 @@
 # AI_RD — Aryan's AI Research & Development
 
-Phase 1 (v0.1.0) inspects paired numerical measurements in a local CSV.
-It validates the data and reports descriptive statistics before any model fitting.
+Version 0.2.0 inspects paired numerical measurements, compares three mathematical
+relationships and tests predictions on unseen inputs from a local CSV.
 No model, network connection or external service is needed to run it.
 
 ## Try it
@@ -13,15 +13,48 @@ download build tools and pytest. The runtime uses only the standard library.
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[test]'
 .venv/bin/ai-rd inspect examples/pendulum.csv --x length_m --y period_s
+.venv/bin/ai-rd compare examples/pendulum.csv --x length_m --y period_s --predict 0.64
 ```
 
 The example contains 10 synthetic, rounded measurements. Expect a mean period
 of 1.425 seconds and Pearson's r of about 0.98895. A high correlation alone
 does not establish a linear law or causality.
 
+With the default seed of 42, the square-root model wins on validation RMSE.
+It predicts **1.606 seconds at 0.64 m**. The two held-out lengths are 0.4 and
+0.8 m, with a mean absolute error of about 0.00362 seconds. Two observations
+demonstrate the workflow but give little evidence about future accuracy.
+
 For your own data, replace the path and column names. Add `--json` for a
 machine-readable report or `--verbose` for progress on standard error.
 The command reads the file without modifying it or storing a copy.
+
+## Compare relationships
+
+`compare` requires at least five distinct X values. It fits least-squares
+models with an intercept, using X, √X or X and X². If any input is negative,
+the square-root model is skipped. The report lists skipped models and reasons.
+
+1. The command shuffles distinct X values with `--seed` (default 42).
+   About 70% go to training, 15% to validation and 15% to testing.
+   Repeated X values stay together, so row counts may differ from these ratios.
+2. The model with the lowest validation root mean squared error (RMSE) wins.
+   Numerical ties favor linear, then square-root, then quadratic.
+3. Only the winner is evaluated on the test rows. MAE and RMSE are in Y units.
+   R² can be negative and is undefined for constant targets or a single row.
+   Text shows up to five test predictions. JSON includes **all held-out X and
+   Y measurements** alongside predictions, so treat it as data when sharing.
+4. Optional `--predict X` evaluates that same model at a supplied value. Values
+   outside the training range are flagged as extrapolation. A square-root
+   winner cannot predict at a negative X.
+
+The equation uses `z = (feature(X) - center) / scale`, where the feature is
+√X for square-root regression and X otherwise. Use the full-precision JSON
+model fields to calculate `intercept + z * (slope + z * curvature)`.
+
+Use this split for independent measurements. Time series and data grouped by
+subject need a different split. Choose a seed before running the comparison.
+Picking a seed based on test scores compromises the held-out evaluation.
 
 ## Input and results
 
@@ -49,6 +82,6 @@ filenames and column names because they can appear in reports or diagnostics.
 .venv/bin/python -m pip check
 ```
 
-The [first architecture decision](docs/decisions/0001-local-csv-inspection.md)
-describes the boundary between computation and the CLI. The next planned
-milestone is mathematical model fitting and prediction.
+Architecture decisions cover [CSV inspection](docs/decisions/0001-local-csv-inspection.md)
+and [regression evaluation](docs/decisions/0002-regression-evaluation.md).
+The next planned milestone is a custom neural network.
