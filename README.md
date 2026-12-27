@@ -3,6 +3,19 @@
 FRIDAY is the user-facing name of Aryan's local AI research system. AI_RD
 is the repository and NN-001 is its neural-network research project.
 
+## Local English voice · Stage 12
+
+On a supported Mac, try a recorded command without opening the microphone.
+
+```sh
+.venv/bin/friday voice --file command.wav --wake --planner offline
+```
+
+Use a 16 kHz mono PCM16 WAV up to 12 seconds long, starting with “Hey
+Friday”. Review the plan and type `run` in a terminal to approve it. For
+key-activated listening, permission controls and measured limitations,
+see the [voice guide](docs/stage12.md). The live microphone check is pending.
+
 ## Personal memory · Stage 11
 
 Memory starts disabled. Use `friday grant --memory read` for recall and

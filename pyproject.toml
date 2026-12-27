@@ -19,7 +19,7 @@ ai-rd = "ai_rd.__main__:main"
 friday = "friday.__main__:main"
 
 [tool.setuptools.package-data]
-friday = ["apple_planner.swift"]
+friday = ["apple_planner.swift", "speech.swift", "speech.plist"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

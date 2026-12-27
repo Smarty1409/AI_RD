@@ -15,7 +15,7 @@ ordinary Stage 10 requests still work. A grant persists across restarts.
 | `friday grant --memory read` | Inspect and recall existing records. Also downgrades an existing write grant. |
 | `friday grant --memory write` | Read, create, correct and delete records. Record verified chat task sequences. |
 | `friday revoke --memory` | Disable reading, editing and recording while retaining stored records. |
-| `friday revoke` | Remove all three local grants, including memory. |
+| `friday revoke` | Remove all local grants, including memory and Stage 12 microphone access. |
 | `friday status` | Check active grants and recent redacted audit events. |
 
 Memory access grants no authority to open VS Code or inspect a CSV.

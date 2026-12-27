@@ -53,6 +53,10 @@ class Journal:
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 workspace TEXT NOT NULL, generation TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS microphone (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                workspace TEXT NOT NULL, generation TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS memory_access (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 scope TEXT NOT NULL, mode TEXT NOT NULL CHECK(mode IN ('read','write')),
@@ -88,12 +92,26 @@ class Journal:
     def sample_permission(self):
         return self.db.execute("SELECT workspace,generation FROM samples").fetchone()
 
+    def grant_microphone(self, identity):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO microphone VALUES(1,?,?)", (identity, uuid4().hex))
+            self.log(None, "granted", "Allow user-started microphone windows only")
+
+    def microphone_permission(self):
+        return self.db.execute("SELECT workspace,generation FROM microphone").fetchone()
+
+    def revoke_microphone(self):
+        with self.db:
+            self.db.execute("DELETE FROM microphone")
+            self.log(None, "revoked", "Microphone disabled")
+
     def revoke(self, *, samples_only=False):
         with self.db:
             self.db.execute("DELETE FROM samples")
             if not samples_only:
                 self.db.execute("DELETE FROM permission")
                 self.db.execute("DELETE FROM memory_access")
+                self.db.execute("DELETE FROM microphone")
             self.log(None, "revoked", "Removed sample permission" if samples_only
                      else "Removed local permissions")
 

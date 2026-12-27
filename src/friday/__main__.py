@@ -13,12 +13,14 @@ def main() -> int:
     grant = commands.add_parser("grant", help="authorize the current AI_RD checkout in VS Code")
     capabilities = grant.add_mutually_exclusive_group()
     capabilities.add_argument("--research", action="store_true", help="grant bundled sample inspection only")
+    capabilities.add_argument("--microphone", action="store_true", help="allow explicitly started short recordings")
     capabilities.add_argument("--memory", choices=("read", "write"),
                               help="grant memory access only. Write includes verified task history")
     revoke = commands.add_parser("revoke", help="invalidate all local permissions including active work")
     scopes = revoke.add_mutually_exclusive_group()
     scopes.add_argument("--research", action="store_true", help="revoke sample inspection only")
     scopes.add_argument("--memory", action="store_true", help="revoke memory access only")
+    scopes.add_argument("--microphone", action="store_true", help="stop and disable microphone access")
     if sys.platform == "darwin":
         from . import memory_cli
         memory_cli.add_commands(commands)
@@ -26,10 +28,18 @@ def main() -> int:
     plan = commands.add_parser("plan", help="preview a request without executing it")
     plan.add_argument("request")
     plan.add_argument("--json", action="store_true", help="show structured steps and dependencies")
-    for command in (chat, plan):
+    voice = commands.add_parser("voice", help="local push-to-talk or a single recorded English command")
+    voice.add_argument("--file", type=Path, help="16 kHz mono PCM16 WAV, up to 12 s. Never opens the mic")
+    voice.add_argument("--wake", action="store_true", help="require the spoken prefix 'Hey Friday'")
+    voice.add_argument("--seconds", type=int, choices=range(2, 13), default=7, help="seconds per keypress")
+    voice.add_argument("--speaker", default="Samantha", choices=("Samantha", "Daniel", "Moira", "Karen"),
+                       help="installed English macOS voice")
+    voice.add_argument("--rate", type=int, default=170, help="words per minute, 110 to 240")
+    voice.add_argument("--silent", action="store_true", help="disable spoken replies")
+    for command in (chat, plan, voice):
         command.add_argument("--planner", choices=("auto", "offline", "apple"), default="auto",
                              help="auto with fallback, deterministic offline, or strict Apple")
-        command.add_argument("--timeout", type=float, default=20, help="seconds per planning or execution phase")
+        command.add_argument("--timeout", type=float, default=20, help="seconds per task phase, maximum 120")
     commands.add_parser("status", help="show local permission and recent UTC audit events")
     cancel = commands.add_parser("cancel", help="request cancellation of the active task")
     cancel.add_argument("task", help="task ID printed by run")
@@ -54,6 +64,12 @@ def main() -> int:
         journal = Journal(home / "Library/Application Support/FRIDAY")
         if args.command == "memory":
             memory_cli.run(args, journal)
+        elif args.command == "grant" and args.microphone:
+            journal.grant_microphone(workspace_identity())
+            print("FRIDAY microphone grant active. Microphone OFF until you press Enter in voice mode.")
+        elif args.command == "revoke" and args.microphone:
+            journal.revoke_microphone()
+            print("FRIDAY microphone disabled. Active capture will stop on its next permission check.")
         elif args.command == "grant" and args.memory:
             Memory(journal).grant(args.memory)
             print("FRIDAY authorized local memory", args.memory)
@@ -81,6 +97,9 @@ def main() -> int:
             print("Research • sample permission", "active" if valid else "inactive")
             access = Memory(journal).access()
             print("Personal memory •", access.mode if access else "inactive")
+            microphone = journal.microphone_permission()
+            enabled = microphone and microphone[0] == workspace_identity()
+            print("Microphone grant •", "active" if enabled else "inactive")
             for at, task, state, detail in events:
                 print(at, "UTC", task or "-", state, detail)
         elif args.command == "cancel":
@@ -93,7 +112,7 @@ def main() -> int:
                 nonlocal interrupted, terminating
                 interrupted = True
                 terminating = signum == signal.SIGTERM
-                if args.command == "chat":
+                if args.command in ("chat", "voice"):
                     raise KeyboardInterrupt
 
             def reset():
@@ -104,7 +123,7 @@ def main() -> int:
             signal.signal(signal.SIGINT, interrupt)
             signal.signal(signal.SIGTERM, interrupt)
             editor = VSCode(home, user.pw_name, journal.directory)
-            if args.command in ("chat", "plan"):
+            if args.command in ("chat", "plan", "voice"):
                 from .conversation import run as converse
                 return converse(args, Executor(journal, editor), lambda: interrupted, reset)
             state, detail = Executor(journal, editor).run(

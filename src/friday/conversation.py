@@ -76,6 +76,9 @@ def run(args, runner, canceled, reset):
         strict=args.planner == "apple",
         started=None if planning else lambda task: print("FRIDAY task", task, flush=True),
     )
+    if args.command == "voice":
+        from .voice import dialog
+        return dialog(args, flow, reset)
     if not planning:
         return chat(flow, reset_interrupt=reset)
     result = flow.prepare(args.request, preview_only=True)
