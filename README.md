@@ -3,6 +3,20 @@
 FRIDAY is the user-facing name of Aryan's local AI research system. AI_RD
 is the repository and NN-001 is its neural-network research project.
 
+## FRIDAY text conversations · Stage 10
+
+Preview an ordered plan or start a local text conversation on the Mac.
+These examples work with the editable install in this source checkout.
+
+```sh
+.venv/bin/friday plan "Check AI_RD, then open it" --json
+.venv/bin/friday chat
+```
+
+Plans require review and separate tool grants before execution. The
+[conversation guide](docs/stage10.md) covers clarification, permission
+scope, offline fallback, model evaluation and safe retries.
+
 ## FRIDAY local action · Stage 9
 
 On the registered Mac, the separate `friday` command can open this AI_RD

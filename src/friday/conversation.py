@@ -1,0 +1,89 @@
+"""Interactive text turns and non-executing, machine-readable plan previews."""
+
+import json
+import sys
+
+from .journal import Stop
+from .planning import OPERATIONS
+from .providers import ApplePlanner
+from .workflow import Preview, Workflow
+
+
+def describe(preview):
+    print(f"Plan {preview.task} • {preview.source}")
+    for step, key in zip(preview.plan.steps(), preview.plan.intents, strict=True):
+        after = f" (after step {step.depends_on[0]})" if step.depends_on else ""
+        print(f"  {step.id}. {OPERATIONS[key][2]}{after}")
+
+
+def chat(flow, *, reset_interrupt=lambda: None):
+    print("FRIDAY • Type help for examples, cancel to clear a plan, or quit.")
+    while True:
+        if reset_interrupt():
+            flow.discard()
+            return 130
+        try:
+            text = input("You › " if sys.stdin.isatty() else "").strip()
+        except (EOFError, KeyboardInterrupt):
+            flow.discard()
+            return 0
+        if not text:
+            continue
+        response = text.lower()
+        if response in ("quit", "exit"):
+            flow.discard()
+            return 0
+        if response in ("no", "cancel", "stop", "never mind"):
+            flow.discard()
+            print("FRIDAY • Cleared pending work.")
+            continue
+        if response in ("help", "what can you do?"):
+            print("FRIDAY • Try 'Check AI_RD, then open it' or 'Summarize the pendulum sample'.")
+            print("Use run to confirm the displayed steps, retry to preview safe remaining work,")
+            print("results for the last attempt, or Ctrl-C during an active task to stop it.")
+            continue
+        if response in ("results", "what did you find?", "what did you find", "show results"):
+            print(*(flow.results or ["No verified results in this session."]), sep="\n")
+            continue
+        try:
+            if response in ("run", "confirm", "yes"):
+                results = flow.confirm()
+                print("FRIDAY • Verified all steps.", *results, sep="\n")
+            else:
+                reply = flow.prepare(text)
+                if isinstance(reply, Preview):
+                    describe(reply)
+                    print("FRIDAY • Type run to approve this plan or cancel to discard it.")
+                else:
+                    print("FRIDAY •", reply)
+        except Stop as exc:
+            print("FRIDAY •", exc.state, exc.detail)
+            if response in ("run", "confirm", "yes") and flow.results:
+                print("Verified results retained. Type results to review them.")
+            if flow.remaining:
+                print("Type retry for a new preview of only the unfinished steps.")
+
+
+def run(args, runner, canceled, reset):
+    planning = args.command == "plan"
+    flow = Workflow(
+        runner, timeout=args.timeout, canceled=canceled,
+        model=None if args.planner == "offline" else ApplePlanner(),
+        strict=args.planner == "apple",
+        started=None if planning else lambda task: print("FRIDAY task", task, flush=True),
+    )
+    if not planning:
+        return chat(flow, reset_interrupt=reset)
+    result = flow.prepare(args.request, preview_only=True)
+    if isinstance(result, Preview):
+        if args.json:
+            print(json.dumps(dict(task=result.task, state="preview_only", source=result.source,
+                                  steps=result.plan.report()), indent=2))
+        else:
+            describe(result)
+            print("Preview only. Use friday chat to review and run a request.")
+    elif args.json:
+        print(json.dumps(dict(state="clarify", question=result)))
+    else:
+        print("FRIDAY •", result)
+    return 0

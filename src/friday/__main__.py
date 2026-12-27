@@ -10,8 +10,18 @@ from pathlib import Path
 def main() -> int:
     parser = argparse.ArgumentParser(prog="friday", description="FRIDAY • local AI_RD workspace")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("grant", help="authorize the current AI_RD checkout in VS Code")
-    commands.add_parser("revoke", help="invalidate permission including active work")
+    grant = commands.add_parser("grant", help="authorize the current AI_RD checkout in VS Code")
+    grant.add_argument("--research", action="store_true", help="grant bundled sample inspection only")
+    revoke = commands.add_parser("revoke", help="invalidate all local permissions including active work")
+    revoke.add_argument("--research", action="store_true", help="revoke sample inspection only")
+    chat = commands.add_parser("chat", help="review and confirm plans in a local text conversation")
+    plan = commands.add_parser("plan", help="preview a request without executing it")
+    plan.add_argument("request")
+    plan.add_argument("--json", action="store_true", help="show structured steps and dependencies")
+    for command in (chat, plan):
+        command.add_argument("--planner", choices=("auto", "offline", "apple"), default="auto",
+                             help="auto with fallback, deterministic offline, or strict Apple")
+        command.add_argument("--timeout", type=float, default=20, help="seconds per planning or execution phase")
     commands.add_parser("status", help="show local permission and recent UTC audit events")
     cancel = commands.add_parser("cancel", help="request cancellation of the active task")
     cancel.add_argument("task", help="task ID printed by run")
@@ -21,7 +31,7 @@ def main() -> int:
     run.add_argument("--timeout", type=float, default=20, help="total seconds (default 20, maximum 120)")
     args = parser.parse_args()
     if sys.platform != "darwin":
-        print("FRIDAY Stage 9 requires macOS", file=sys.stderr)
+        print("FRIDAY local execution requires macOS", file=sys.stderr)
         return 1
 
     from .executor import ROOT, Executor, authenticate, workspace_identity
@@ -33,32 +43,49 @@ def main() -> int:
         user = authenticate()
         home = Path(user.pw_dir)
         journal = Journal(home / "Library/Application Support/FRIDAY")
-        if args.command == "grant":
+        if args.command == "grant" and args.research:
+            journal.grant_samples(workspace_identity())
+            print("FRIDAY authorized read-only inspection of the bundled pendulum and sine samples")
+        elif args.command == "grant":
             journal.grant(workspace_identity())
             print(f"FRIDAY authorized VS Code for {ROOT}")
         elif args.command == "revoke":
-            journal.revoke()
-            print("FRIDAY local permission revoked")
+            journal.revoke(samples_only=args.research)
+            print("FRIDAY sample permission revoked" if args.research else "FRIDAY local permissions revoked")
         elif args.command == "status":
             events = journal.recent()
             grant = journal.permission()
             valid = grant is not None and grant[0] == workspace_identity()
             print("VS Code • AI_RD permission", "active" if valid else "inactive")
+            samples = journal.sample_permission()
+            valid = samples is not None and samples[0] == workspace_identity()
+            print("Research • sample permission", "active" if valid else "inactive")
             for at, task, state, detail in events:
                 print(at, "UTC", task or "-", state, detail)
         elif args.command == "cancel":
             journal.cancel(args.task)
             print("Cancellation requested. Check status for the final outcome")
         else:
-            interrupted = False
+            interrupted = terminating = False
 
-            def interrupt(*_):
-                nonlocal interrupted
+            def interrupt(signum, frame):
+                nonlocal interrupted, terminating
                 interrupted = True
+                terminating = signum == signal.SIGTERM
+                if args.command == "chat":
+                    raise KeyboardInterrupt
+
+            def reset():
+                nonlocal interrupted
+                interrupted = False
+                return terminating
 
             signal.signal(signal.SIGINT, interrupt)
             signal.signal(signal.SIGTERM, interrupt)
             editor = VSCode(home, user.pw_name, journal.directory)
+            if args.command in ("chat", "plan"):
+                from .conversation import run as converse
+                return converse(args, Executor(journal, editor), lambda: interrupted, reset)
             state, detail = Executor(journal, editor).run(
                 args.request, timeout=args.timeout, dry_run=args.dry_run,
                 canceled=lambda: interrupted,

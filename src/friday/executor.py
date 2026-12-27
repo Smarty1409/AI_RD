@@ -104,22 +104,11 @@ class Executor:
                     authorize(action, grant)
 
                 guard()
-                self.editor.preflight(guard)
-                if dry_run:
-                    state, detail = "dry_run", "Authorized preview only. No editor launch"
-                else:
-                    with log.db:
-                        log.db.execute("BEGIN IMMEDIATE")
-                        guard()
-                        log.log(task, "dispatching", "Open AI_RD in VS Code")
+                def mark_dispatch():
+                    nonlocal dispatched
                     dispatched = True
-                    self.editor.launch(ROOT, guard)
-                    with log.db:
-                        guard()
-                        log.log(task, "verifying", "Checking live window and workspace folder")
-                    if self.editor.verify(ROOT, guard) is not True:
-                        raise Stop("unknown", "Missing live workspace evidence")
-                    state, detail = "succeeded", "Verified AI_RD open in the FRIDAY VS Code window"
+
+                state, detail = self.workspace(task, guard, dry_run, mark_dispatch)
                 with log.db:
                     log.db.execute("BEGIN IMMEDIATE")
                     guard()
@@ -138,3 +127,23 @@ class Executor:
                 with log.db:
                     log.finish(task, failure.state, failure.detail)
                 raise failure from None
+
+    def workspace(self, task, guard, dry_run, mark_dispatch):
+        """Stage 9 and confirmed conversational plans share the same verified effect."""
+        guard()
+        self.editor.preflight(guard)
+        if dry_run:
+            return "dry_run", "Authorized preview only. No editor launch"
+        log = self.journal
+        with log.db:
+            log.db.execute("BEGIN IMMEDIATE")
+            guard()
+            log.log(task, "dispatching", "Open AI_RD in VS Code")
+        mark_dispatch()
+        self.editor.launch(ROOT, guard)
+        with log.db:
+            guard()
+            log.log(task, "verifying", "Checking live window and workspace folder")
+        if self.editor.verify(ROOT, guard) is not True:
+            raise Stop("unknown", "Missing live workspace evidence")
+        return "succeeded", "Verified AI_RD open in the FRIDAY VS Code window"

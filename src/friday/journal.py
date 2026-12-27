@@ -48,6 +48,10 @@ class Journal:
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 task TEXT NOT NULL, canceled INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS samples (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                workspace TEXT NOT NULL, generation TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS events (
                 seq INTEGER PRIMARY KEY, at TEXT DEFAULT CURRENT_TIMESTAMP,
                 task TEXT, state TEXT NOT NULL, detail TEXT NOT NULL
@@ -63,10 +67,21 @@ class Journal:
                             (identity, uuid4().hex))
             self.log(None, "granted", "Allow VS Code with the registered AI_RD folder")
 
-    def revoke(self):
+    def grant_samples(self, identity):
         with self.db:
-            self.db.execute("DELETE FROM permission")
-            self.log(None, "revoked", "Removed the local VS Code permission")
+            self.db.execute("INSERT OR REPLACE INTO samples VALUES(1,?,?)", (identity, uuid4().hex))
+            self.log(None, "granted", "Allow inspection of the two bundled samples")
+
+    def sample_permission(self):
+        return self.db.execute("SELECT workspace,generation FROM samples").fetchone()
+
+    def revoke(self, *, samples_only=False):
+        with self.db:
+            self.db.execute("DELETE FROM samples")
+            if not samples_only:
+                self.db.execute("DELETE FROM permission")
+            self.log(None, "revoked", "Removed sample permission" if samples_only
+                     else "Removed local permissions")
 
     def permission(self):
         return self.db.execute("SELECT workspace,generation FROM permission").fetchone()
@@ -85,13 +100,21 @@ class Journal:
                 self.db.execute("BEGIN IMMEDIATE")
                 stale = self.db.execute("SELECT task FROM active").fetchone()
                 if stale:
-                    self.finish(stale[0], "unknown", "Executor interrupted. Check VS Code before retrying")
+                    self.finish(stale[0], "unknown", "Interrupted. Check any dispatched steps before retrying")
             yield True
         finally:
             os.close(fd)
 
-    def start(self, task):
+    def last_state(self, task):
+        row = self.db.execute("SELECT state FROM events WHERE task=? ORDER BY seq DESC LIMIT 1",
+                              (task,)).fetchone()
+        return row[0] if row else None
+
+    def start(self, task, *, confirmed=False):
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if confirmed and self.last_state(task) != "planned":
+                raise Stop("denied", "This plan is no longer pending")
             self.db.execute("INSERT INTO active(singleton,task) VALUES(1,?)", (task,))
             self.log(task, "checking", "Validating local request and permission")
 
@@ -104,6 +127,9 @@ class Journal:
         with self.db:
             result = self.db.execute("UPDATE active SET canceled=1 WHERE task=?", (task,))
             if not result.rowcount:
+                if self.last_state(task) == "planned":
+                    self.log(task, "canceled", "Pending plan canceled")
+                    return
                 self.log(None, "denied", "No matching active task to cancel")
             else:
                 self.log(task, "cancel_requested", "Local operator requested cancellation")
