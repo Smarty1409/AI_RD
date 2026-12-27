@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-rd"
+version = "0.1.0"
+description = "Local numerical research tools for AI_RD"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8.4,<10"]
+
+[project.scripts]
+ai-rd = "ai_rd.__main__:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
