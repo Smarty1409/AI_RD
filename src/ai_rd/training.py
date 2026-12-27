@@ -74,6 +74,7 @@ class TrainingData:
     validation: Pairs
     x_scaler: Standardizer
     y_scaler: Standardizer
+    split_seed: int | None = None
 
 
 def prepare_training(
@@ -103,4 +104,5 @@ def prepare_training(
         validation=normalized(inputs[validation], _column([ys[i] for i in validation])),
         x_scaler=x_scaler,
         y_scaler=y_scaler,
+        split_seed=int(seed),
     )

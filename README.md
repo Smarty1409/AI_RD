@@ -93,7 +93,7 @@ filenames and column names because they can appear in reports or diagnostics.
 Architecture decisions cover [CSV inspection](docs/decisions/0001-local-csv-inspection.md)
 and [regression evaluation](docs/decisions/0002-regression-evaluation.md).
 
-## NN-001 research — Stages 1–4
+## NN-001 research — Stages 1–5
 
 The optional NumPy path prepares Float64 data, computes predictions and
 gradients, and supports fixed-rate gradient descent on training rows.
@@ -150,3 +150,32 @@ network. They leave the source untouched, even on failure. A material rise
 in the current batch's MSE rejects the step. Whole-pass loss can still rise.
 Use training rows only. The [research protocol](docs/nn-001.md) records the
 optimization checks and the limits of training-loss measurements.
+
+### Train with validation-based early stopping
+
+The trainer accepts only the development data from `prepare_training`. Use a
+new checkpoint path for each run, or omit it for an in-memory run.
+
+```python
+import numpy as np
+from ai_rd.lifecycle import TrainingConfig, load_checkpoint, train
+from ai_rd.training import prepare_training
+
+x = np.linspace(-1, 1, 1000)
+data = prepare_training(x, x**2, seed=42)
+config = TrainingConfig(epochs=400, batch_size=32, learning_rate=0.01,
+                        patience=20, min_delta=1e-4, initial_seed=42, shuffle_seed=42)
+path = "artifacts/example-run/best.npz"
+run = train(data, config=config, checkpoint_path=path)
+print(run.stop_reason, run.best, run.history[-1])
+saved = load_checkpoint(path)
+print(saved.network.forward(data.validation.x).output.shape)  # (150, 1)
+```
+
+`run.history` includes epoch zero and both normalized losses for every completed
+epoch. `run.network` holds the lowest-validation-loss weights even when the
+epoch budget is exhausted. To start from existing weights, supply
+`initial_network=network`. Training works on a copy. The checkpoint includes
+the fitted scalers, configuration, history and reproducibility metadata.
+Validation guides model selection, so these losses cannot establish accuracy
+on unseen test data.
