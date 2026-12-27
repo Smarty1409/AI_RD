@@ -93,9 +93,9 @@ filenames and column names because they can appear in reports or diagnostics.
 Architecture decisions cover [CSV inspection](docs/decisions/0001-local-csv-inspection.md)
 and [regression evaluation](docs/decisions/0002-regression-evaluation.md).
 
-## NN-001 research — Stage 1
+## NN-001 research — Stages 1 and 2
 
-The optional NumPy path prepares Float64 training and validation columns.
+The optional NumPy path prepares Float64 data and runs an untrained network.
 Install both extras to run its tests alongside the original CLI and regression
 suite. With only the test extra, the NumPy-specific tests skip if NumPy is absent.
 
@@ -109,12 +109,16 @@ Run this Python example from the repository root.
 ```python
 from pathlib import Path
 from ai_rd.analysis import load_pairs
+from ai_rd.neural import NN001
 from ai_rd.training import prepare_training
 
 x, y = load_pairs(Path("examples/pendulum.csv"), "length_m", "period_s")
 data = prepare_training(x, y, seed=42)
 print(data.train.x.shape, data.validation.x.shape)  # (6, 1) (2, 1)
-print(data.y_scaler.inverse(data.validation.y))    # seconds
+network = NN001.initialize(seed=42)
+result = network.forward(data.train.x)
+print(result.hidden1.shape, result.hidden2.shape)  # (6, 16) (6, 16)
+print(result.output.shape)                        # (6, 1)
 ```
 
 Only training rows determine the population mean and standard deviation for
@@ -123,5 +127,7 @@ frozen statistics. Arrays are independent read-only copies. The returned
 object contains no test rows. Keep the source row order and seed fixed when
 recovering the held-out indices with `ai_rd.analysis.split_indices`.
 
-The [research protocol](docs/nn-001.md) covers later stages. Forward
-propagation, training and neural predictions are still pending.
+The forward pass takes one nonempty batch shaped `(n, 1)`. Its outputs are
+untrained numerical responses in normalized coordinates. They have no
+established predictive accuracy. See the [research protocol](docs/nn-001.md)
+for verification results and the remaining stages.
