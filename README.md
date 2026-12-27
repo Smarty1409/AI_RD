@@ -96,7 +96,15 @@ filenames and column names because they can appear in reports or diagnostics.
 Architecture decisions cover [CSV inspection](docs/decisions/0001-local-csv-inspection.md)
 and [regression evaluation](docs/decisions/0002-regression-evaluation.md).
 
-## NN-001 research — Stages 1–7
+## FRIDAY model commands
+
+With the optional neural extra installed, use `train` for NN-001 or `select`
+to compare candidates and save one model. Use `predict` for new inputs and
+`evaluate` for a separate test CSV. The [Stage 8 guide](docs/stage8.md)
+includes a runnable example, the three decision rules and checkpoint limits.
+The original `inspect` and `compare` commands still use only the standard library.
+
+## NN-001 research — Stages 1–8
 
 The optional NumPy path prepares Float64 data, computes predictions and
 gradients, and supports fixed-rate gradient descent on training rows.
