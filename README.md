@@ -93,10 +93,10 @@ filenames and column names because they can appear in reports or diagnostics.
 Architecture decisions cover [CSV inspection](docs/decisions/0001-local-csv-inspection.md)
 and [regression evaluation](docs/decisions/0002-regression-evaluation.md).
 
-## NN-001 research — Stages 1–3
+## NN-001 research — Stages 1–4
 
-The optional NumPy path prepares Float64 data, runs a forward pass and
-computes mean squared error and gradients without updating the network.
+The optional NumPy path prepares Float64 data, computes predictions and
+gradients, and supports fixed-rate gradient descent on training rows.
 Install both extras to run its tests alongside the original CLI and regression
 suite. With only the test extra, the NumPy-specific tests skip if NumPy is absent.
 
@@ -112,6 +112,7 @@ from pathlib import Path
 from ai_rd.analysis import load_pairs
 from ai_rd.gradient_check import check_gradients
 from ai_rd.neural import NN001
+from ai_rd.optimization import mini_batch_pass
 from ai_rd.training import prepare_training
 
 x, y = load_pairs(Path("examples/pendulum.csv"), "length_m", "period_s")
@@ -125,6 +126,10 @@ loss, gradients = network.loss_and_gradients(data.train.x, data.train.y)
 print(loss, gradients["w2"].shape)                # normalized MSE, (16, 16)
 checks = check_gradients(network, data.train.x, data.train.y)
 print({name: check.discrepancy for name, check in checks.items()})
+update = mini_batch_pass(network, data.train.x, data.train.y,
+                         learning_rate=0.01, batch_size=4, seed=7)
+print(update.steps, update.loss_before, update.loss_after)
+updated_network = update.network
 ```
 
 Only training rows determine the population mean and standard deviation for
@@ -136,6 +141,12 @@ recovering the held-out indices with `ai_rd.analysis.split_indices`.
 Inputs and targets must be nonempty real columns of the same shape `(n, 1)`.
 For loss alone, use `ai_rd.neural.mean_squared_error(predictions, targets)`.
 The numerical checker takes 642 additional forward passes, so use a small
-reference batch. NN-001 remains untrained. Gradient agreement establishes
-no predictive accuracy. See the [research protocol](docs/nn-001.md) for
-the verification results and remaining stages.
+reference batch.
+
+`mini_batch_pass` shuffles the supplied rows once, including any short final
+batch. For one simultaneous update, use `gradient_step(network, x, y,
+learning_rate=0.01)` from `ai_rd.optimization`. Both functions return a new
+network. They leave the source untouched, even on failure. A material rise
+in the current batch's MSE rejects the step. Whole-pass loss can still rise.
+Use training rows only. The [research protocol](docs/nn-001.md) records the
+optimization checks and the limits of training-loss measurements.
