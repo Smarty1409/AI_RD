@@ -3,6 +3,17 @@
 FRIDAY is the user-facing name of Aryan's local AI research system. AI_RD
 is the repository and NN-001 is its neural-network research project.
 
+## FRIDAY local action · Stage 9
+
+On the registered Mac, the separate `friday` command can open this AI_RD
+checkout in a dedicated VS Code window and verify the folder. Permission
+starts disabled. See the [local action guide](docs/stage9.md) for granting,
+previewing, running, canceling and revoking this single offline action.
+The [executor decision](docs/decisions/0004-local-workspace-executor.md)
+describes the local trust boundary and the limits of verification.
+
+## Numerical research CLI
+
 Version 0.2.0 inspects paired numerical measurements, compares three mathematical
 relationships and tests predictions on unseen inputs from a local CSV.
 No model, network connection or external service is needed to run it.
