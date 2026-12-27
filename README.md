@@ -93,9 +93,10 @@ filenames and column names because they can appear in reports or diagnostics.
 Architecture decisions cover [CSV inspection](docs/decisions/0001-local-csv-inspection.md)
 and [regression evaluation](docs/decisions/0002-regression-evaluation.md).
 
-## NN-001 research — Stages 1 and 2
+## NN-001 research — Stages 1–3
 
-The optional NumPy path prepares Float64 data and runs an untrained network.
+The optional NumPy path prepares Float64 data, runs a forward pass and
+computes mean squared error and gradients without updating the network.
 Install both extras to run its tests alongside the original CLI and regression
 suite. With only the test extra, the NumPy-specific tests skip if NumPy is absent.
 
@@ -109,6 +110,7 @@ Run this Python example from the repository root.
 ```python
 from pathlib import Path
 from ai_rd.analysis import load_pairs
+from ai_rd.gradient_check import check_gradients
 from ai_rd.neural import NN001
 from ai_rd.training import prepare_training
 
@@ -119,6 +121,10 @@ network = NN001.initialize(seed=42)
 result = network.forward(data.train.x)
 print(result.hidden1.shape, result.hidden2.shape)  # (6, 16) (6, 16)
 print(result.output.shape)                        # (6, 1)
+loss, gradients = network.loss_and_gradients(data.train.x, data.train.y)
+print(loss, gradients["w2"].shape)                # normalized MSE, (16, 16)
+checks = check_gradients(network, data.train.x, data.train.y)
+print({name: check.discrepancy for name, check in checks.items()})
 ```
 
 Only training rows determine the population mean and standard deviation for
@@ -127,7 +133,9 @@ frozen statistics. Arrays are independent read-only copies. The returned
 object contains no test rows. Keep the source row order and seed fixed when
 recovering the held-out indices with `ai_rd.analysis.split_indices`.
 
-The forward pass takes one nonempty batch shaped `(n, 1)`. Its outputs are
-untrained numerical responses in normalized coordinates. They have no
-established predictive accuracy. See the [research protocol](docs/nn-001.md)
-for verification results and the remaining stages.
+Inputs and targets must be nonempty real columns of the same shape `(n, 1)`.
+For loss alone, use `ai_rd.neural.mean_squared_error(predictions, targets)`.
+The numerical checker takes 642 additional forward passes, so use a small
+reference batch. NN-001 remains untrained. Gradient agreement establishes
+no predictive accuracy. See the [research protocol](docs/nn-001.md) for
+the verification results and remaining stages.

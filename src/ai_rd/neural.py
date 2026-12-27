@@ -18,6 +18,47 @@ def _check(name: str, value: Matrix, shape: tuple[int, int]) -> None:
         raise ValueError(f"{name} must contain only finite values")
 
 
+def _batch(name: str, values: ArrayLike) -> Matrix:
+    data = np.asarray(values)
+    if data.ndim != 2 or data.shape[1] != 1 or not len(data):
+        raise ValueError(f"{name} must have shape (n, 1) with n > 0")
+    if data.dtype.kind not in "iuf":
+        raise TypeError(f"{name} must contain real numbers")
+    with np.errstate(over="ignore"):
+        data = data.astype(np.float64, copy=False)
+    _check(name, data, (len(data), 1))
+    return data
+
+
+def _residuals(predictions: Matrix, targets: ArrayLike) -> Matrix:
+    y = _batch("target", targets)
+    if predictions.shape != y.shape:
+        raise ValueError("predictions and targets must have identical batch shapes")
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            return predictions - y
+    except FloatingPointError as exc:
+        raise ValueError("residuals exceed Float64 range") from exc
+
+
+def _mse(errors: Matrix) -> float:
+    # Individual squares can overflow even when the mean is representable.
+    peak = float(np.max(np.abs(errors)))
+    if peak == 0:
+        return 0.0
+    with np.errstate(under="ignore"):
+        scaled = float(np.mean(np.square(errors / peak)))
+    loss = peak * (peak * scaled)
+    if not math.isfinite(loss) or loss == 0:
+        raise ValueError("nonzero MSE outside Float64 range; rescale measurements")
+    return loss
+
+
+def mean_squared_error(predictions: ArrayLike, targets: ArrayLike) -> float:
+    """Mean squared error of two finite (n, 1) columns, without broadcasting."""
+    return _mse(_residuals(_batch("prediction", predictions), targets))
+
+
 def _affine(x: Matrix, weight: Matrix, bias: Matrix, layer: str) -> Matrix:
     try:
         with np.errstate(over="raise", invalid="raise", under="ignore"):
@@ -78,18 +119,40 @@ class NN001:
 
     def forward(self, inputs: ArrayLike) -> ForwardPass:
         """Evaluate a nonempty (n, 1) batch without changing the input or parameters."""
-        x = np.asarray(inputs)
-        if x.ndim != 2 or x.shape[1] != 1 or not len(x):
-            raise ValueError("input must have shape (n, 1) with n > 0")
-        if x.dtype.kind not in "iuf":
-            raise TypeError("input must contain real numbers")
-        with np.errstate(over="ignore"):
-            x = x.astype(np.float64, copy=False)
-        _check("input", x, (len(x), 1))
+        return self._forward(_batch("input", inputs))
 
+    def _forward(self, x: Matrix) -> ForwardPass:
         # Array contents and shapes can change even on a frozen dataclass.
         self._validate_parameters()
         hidden1 = np.tanh(_affine(x, self.w1, self.b1, "hidden layer 1"))
         hidden2 = np.tanh(_affine(hidden1, self.w2, self.b2, "hidden layer 2"))
         output = _affine(hidden2, self.w3, self.b3, "output")
         return ForwardPass(hidden1, hidden2, output)
+
+    def loss_and_gradients(
+        self, inputs: ArrayLike, targets: ArrayLike
+    ) -> tuple[float, dict[str, Matrix]]:
+        """Compute MSE and all six parameter derivatives without updating the network."""
+        x = _batch("input", inputs)
+        state = self._forward(x)
+        errors = _residuals(state.output, targets)
+        loss = _mse(errors)
+        try:
+            with np.errstate(over="raise", invalid="raise", under="ignore"):
+                # Average once, at the linear output. For h = tanh(z), dh/dz = 1 - h².
+                d3 = errors * (2.0 / len(x))
+                d2 = (d3 @ self.w3.T) * (1.0 - state.hidden2**2)
+                d1 = (d2 @ self.w2.T) * (1.0 - state.hidden1**2)
+                gradients = {
+                    "w1": x.T @ d1,
+                    "b1": d1.sum(axis=0, keepdims=True),
+                    "w2": state.hidden1.T @ d2,
+                    "b2": d2.sum(axis=0, keepdims=True),
+                    "w3": state.hidden2.T @ d3,
+                    "b3": d3.sum(axis=0, keepdims=True),
+                }
+        except FloatingPointError as exc:
+            raise ValueError("backpropagation exceeds Float64 range") from exc
+        for name, gradient in gradients.items():
+            _check(f"{name} gradient", gradient, getattr(self, name).shape)
+        return loss, gradients
