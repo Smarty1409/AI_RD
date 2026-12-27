@@ -1,4 +1,7 @@
-# AI_RD — Aryan's AI Research & Development
+# FRIDAY — AI_RD
+
+FRIDAY is the user-facing name of Aryan's local AI research system. AI_RD
+is the repository and NN-001 is its neural-network research project.
 
 Version 0.2.0 inspects paired numerical measurements, compares three mathematical
 relationships and tests predictions on unseen inputs from a local CSV.
@@ -93,7 +96,7 @@ filenames and column names because they can appear in reports or diagnostics.
 Architecture decisions cover [CSV inspection](docs/decisions/0001-local-csv-inspection.md)
 and [regression evaluation](docs/decisions/0002-regression-evaluation.md).
 
-## NN-001 research — Stages 1–6
+## NN-001 research — Stages 1–7
 
 The optional NumPy path prepares Float64 data, computes predictions and
 gradients, and supports fixed-rate gradient descent on training rows.
@@ -187,3 +190,10 @@ cover 512 local fits. NN-001 approximated sine, cubic and exponential
 relationships on independent in-range observations. Matching formulas
 performed better on linear, quadratic and square-root tasks. Extrapolation
 was unreliable. The report includes controls, failure cases and replay instructions.
+
+### Stage 7 comparative evaluation
+
+The [comparison report](docs/stage7.md) evaluates model choice using independent
+data replications. The [protocol](docs/stage7-protocol.md) describes the frozen
+selection rules, bootstrap intervals and independent verification steps.
+This study leaves the existing `ai-rd compare` command unchanged.

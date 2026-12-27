@@ -69,7 +69,7 @@ def _display_comparison(report: Comparison) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="ai-rd", description="Local numerical research")
+    parser = argparse.ArgumentParser(prog="ai-rd", description="FRIDAY — local numerical research")
     commands = parser.add_subparsers(dest="command", required=True)
     inspect = commands.add_parser("inspect", help="check and summarize paired CSV measurements")
     compare = commands.add_parser("compare", help="fit, compare and test mathematical models")
