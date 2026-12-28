@@ -11,7 +11,8 @@
    both the v1 handshake and the first successful ping. Closing the window
    leaves the same worker running until Quit or Emergency Stop.
 
-No Terminal window or microphone permission is needed. Keep this local
+No Terminal window is needed. Microphone permission is optional for typed
+interaction. Keep this local
 development bundle in `build/FRIDAY.app`. Its signed resources pin the
 checkout and existing virtual environment. Moving it or changing a pinned
 module requires a reviewed rebuild. It has an ad hoc signature and has
@@ -21,9 +22,9 @@ not been notarized or packaged for distribution.
 
 - Confirm the window fits its labels and both buttons are accessible.
 - Check that **macOS permission** shows the status returned for this app.
-  **FRIDAY input** must stay **Disabled** and **Recording** must stay
-  **Not recording**, even if authorization is already allowed. Opening
-  the app must not request microphone access.
+  Before **Talk**, **FRIDAY input** must stay **Disabled** and **Recording**
+  must stay **Not recording**, even if authorization is already allowed.
+  Opening the app must not request microphone access.
 - Close the window. Use **FRIDAY → Show FRIDAY** and check the same window
   reopens. Opening the bundle again should reuse the running instance.
 - Choose **Emergency Stop** in the window or menu. Look for **FRIDAY ·
@@ -353,3 +354,51 @@ without issuing a launch. Separate physical trials used the user's own
   launch. Spotify was absent beforehand and the new process matched its
   expected bundle, ID and signed code. Verification does not establish
   playback or readiness.
+- The operator reported that Calculator, TextEdit, Safari, VS Code, WhatsApp
+  and Spotify opened and the missing test name did not. This is human
+  feedback. Independent action evidence was collected for WhatsApp and
+  Spotify, not all six trials.
+
+## Stage 14A.6 — Native push-to-talk
+
+Open **build/FRIDAY.app** and look for **Local voice · Approval required**.
+Wait for the worker to show **Ready**. Leave the message field blank.
+
+1. If prompted by the **Allow mic…** button, decide whether to allow
+   macOS microphone access. This does not start a recording. For a prior
+   denial, review the FRIDAY entry under **System Settings → Privacy &
+   Security → Microphone** yourself. Typing works without this permission.
+2. Click **Talk · 7s** once. Wait for **Listening** and say “Open
+   Calculator” or “Friday, open WhatsApp.” Press **Finish** or let the
+   seven seconds elapse. Audio is local and capture ends before analysis.
+   Use **Cancel** or Escape to discard a take.
+3. Read the recognized command and verify the resolved identity. Decline
+   mismatches. Only **Approve once** can authorize this launch.
+   An uncertain result asks for another take. If US English recognition
+   is unavailable on this Mac, use text.
+4. Test cancellation and Emergency Stop separately. Stop must clear
+   any approval and leave the microphone off. Quit and reopen to reset.
+
+[ADR 0015](decisions/0015-native-push-to-talk.md) describes the session
+permission, sample checks and timeouts. A signed build update can cause
+macOS to request a new permission decision.
+
+### Native voice software verification on 28 December 2026
+
+- 885 Python tests passed with warnings treated as errors. 64 Swift tests
+  passed in nine suites, including simulated input, no-sample timeout,
+  cancellation, worker/OS revocation, low confidence and a signed-worker
+  voice request that ended in a declined proposal.
+- A test-only synchronous application signature scan delayed a simulated
+  recording callback in the first concurrent run. Moving the scan off the
+  main actor fixed the timeout. Both release builds and the standalone
+  Stage 12 speech helper were compiled with the existing command line tools.
+- All six worker lifecycle trials and isolated Python startup passed. The
+  signed microphone build has the audio-input entitlement. The test suite
+  never asked macOS for microphone access.
+- On generated Samantha speech, the shared local recognizer returned the
+  requested words for Calculator, WhatsApp, Safari, VS Code, Spotify and
+  TextEdit. Five takes cleared the confidence gate. “Open text edit”
+  averaged 0.683 and required a retry. A separate SwiftPM-mode recognition
+  check returned “Friday, open calculator.” No target apps were launched
+  by these audio tests. Synthetic speech cannot measure human accuracy.

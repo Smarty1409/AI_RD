@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AssistantView: View {
     @Bindable var state: ShellState
+    let voice: VoiceInput
     let send: () -> Void
     let reset: () -> Void
     let decide: (ActionProposal, Bool) -> Void
@@ -19,7 +20,7 @@ struct AssistantView: View {
                     .resizable().frame(width: 54, height: 54).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("FRIDAY").font(.title.bold()).tracking(1.2)
-                    Text("Installed apps · Approval required").foregroundStyle(.secondary)
+                    Text("Local voice · Approval required").foregroundStyle(.secondary)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 5) {
@@ -53,12 +54,22 @@ struct AssistantView: View {
                 .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
 
             HStack(spacing: 16) {
-                Image(systemName: "mic.slash").accessibilityLabel("Microphone")
+                Image(systemName: state.mic == .recording ? "mic.fill" : "mic.slash")
+                    .foregroundStyle(state.mic == .recording ? Color.red : Color.secondary)
+                    .accessibilityLabel("Microphone")
                 microphone("macOS permission", state.permission.rawValue)
                 Spacer()
                 microphone("FRIDAY input", state.inputStatus)
                 Spacer()
                 microphone("Recording", state.recordingStatus)
+                Spacer()
+                if state.mic == .off {
+                    Button(state.permission == .undetermined ? "Allow mic…" : "Talk · 7s") { voice.begin() }
+                        .disabled(!state.canSend || !state.draft.isEmpty)
+                        .help("One local English command. No audio stored. Each launch still needs your click.")
+                } else {
+                    Button("Cancel") { voice.cancel("Voice input canceled.") }.keyboardShortcut(.cancelAction)
+                }
             }
             .padding(12)
             .background(.background, in: RoundedRectangle(cornerRadius: 10))
@@ -160,7 +171,13 @@ struct AssistantView: View {
 
     private var composer: some View {
         HStack(spacing: 10) {
-            if state.pending != nil {
+            if state.mic != .off {
+                Text(voiceStatus).fontWeight(.medium)
+                Spacer()
+                if state.mic == .recording {
+                    Button("Finish") { voice.finish() }.buttonStyle(.borderedProminent)
+                }
+            } else if state.pending != nil {
                 ProgressView().controlSize(.small)
                 Text(state.cancelRequested ? "Canceling…" :
                     state.executing == nil ? "Waiting for FRIDAY…" : "Checking action and verifying result…")
@@ -192,12 +209,23 @@ struct AssistantView: View {
             .stroke(editing ? Color.accentColor : Color.secondary.opacity(0.25)))
     }
 
+    private var voiceStatus: String {
+        switch state.mic {
+        case .off: return ""
+        case .permission: return "Waiting for your macOS permission decision…"
+        case .checking: return "Checking local speech and authorization…"
+        case .starting: return "Starting the microphone…"
+        case .recording: return "Listening… Speak now, then press Finish."
+        case .transcribing: return "Microphone off. Recognizing on this Mac…"
+        }
+    }
+
     private var statusDetail: String {
         if stopped { return "FRIDAY is stopped. Check any interrupted action. Quit and reopen the app to reset it." }
         switch state.worker {
         case .invalid: return "Worker validation failed. Check the local installation and rebuild from trusted source."
         case .unavailable: return "Worker recovery stopped. Check the installation before reopening FRIDAY."
-        case .ready: return "Only direct launch requests can be approved. Cancel cannot undo an action already sent to macOS."
+        case .ready: return "Talk starts one local English command. Audio stays on this Mac. Review the target before approving."
         default: return "Waiting for a local worker connection. Messages are never resent automatically."
         }
     }

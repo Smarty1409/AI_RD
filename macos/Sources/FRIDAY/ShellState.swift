@@ -31,7 +31,7 @@ enum MicrophonePermission: String {
         }
     }
 
-    // Read the OS setting only. This shell never requests access or opens an audio device.
+    // Reading status never prompts or enables capture.
     static func current() -> Self {
         Self(AVCaptureDevice.authorizationStatus(for: .audio))
     }
@@ -56,7 +56,7 @@ final class ShellState {
     private(set) var proposal: ActionProposal?
     private(set) var executing: String?
     private(set) var cancelRequested = false
-    var canSend: Bool { phase == .ready && worker == .ready && pending == nil && proposal == nil }
+    var canSend: Bool { phase == .ready && worker == .ready && pending == nil && proposal == nil && mic == .off }
 
     func beginDecision(_ plan: ActionProposal, approve: Bool) -> UUID? {
         guard phase == .ready, worker == .ready, pending == nil, plan == proposal else { return nil }
@@ -148,9 +148,20 @@ final class ShellState {
         worker = status
     }
 
-    // These are build capabilities. An OS permission alone cannot change them.
-    let inputStatus = "Disabled"
-    let recordingStatus = "Not recording"
+    enum MicPhase { case off, permission, checking, starting, recording, transcribing }
+    var mic = MicPhase.off
+    var inputStatus: String {
+        switch mic {
+        case .off, .permission: "Disabled"
+        case .checking: "Checking"
+        case .starting, .recording: "One take"
+        case .transcribing: "Processing"
+        }
+    }
+    var recordingStatus: String { mic == .recording ? "Listening" : "Not recording" }
+    func voiceNotice(_ text: String) {
+        if phase == .ready { append(.notice, text) }
+    }
 
     @ObservationIgnored private var stopHandlers: [@MainActor () -> Void] = []
 
@@ -170,6 +181,7 @@ final class ShellState {
     func emergencyStop() {
         guard phase == .ready else { return }
         phase = .stopped
+        mic = .off
         worker = .stopped
         pending = nil
         proposal = nil

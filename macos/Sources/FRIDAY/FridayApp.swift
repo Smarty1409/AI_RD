@@ -18,7 +18,7 @@ struct FridayApp {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let state = ShellState(permission: .current())
     private(set) var statusItem: NSStatusItem?
     private(set) var window: NSWindow?
@@ -30,10 +30,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var workerGeneration = UUID()
     private var workerBundle = Bundle.main.bundleURL
     private var terminating = false
+    private lazy var voice = makeVoice(permission: { .current() }, make: { LocalTake() })
+
+    func makeVoice(permission: @escaping () -> MicrophonePermission, make: @escaping () -> TakeSource) -> VoiceInput {
+        VoiceInput(state: state, permission: permission, make: make, permit: { [weak self] operation, done in
+            guard let worker = self?.supervisor else { done(false); return }
+            worker.microphone(operation, completion: done)
+        }, changed: { [weak self] in self?.updateMenu() }, submit: { [weak self] command, scores in
+            guard let self, self.state.canSend, self.state.draft.isEmpty else { return }
+            self.state.draft = command
+            self.sendText(scores: scores)
+        })
+    }
 
     override init() {
         super.init()
         state.onStop { [weak self] in
+            self?.voice.cancel()
             guard let self, !self.terminating else { return }
             self.workerGeneration = UUID()
             self.supervisor?.stop(emergency: true)
@@ -56,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 guard let self, self.workerGeneration == generation, self.state.phase == .ready,
                       self.state.worker != status else { return }
+                if status != .ready { self.voice.cancel() }
                 self.state.reportWorker(status)
                 self.updateMenu()
                 NSLog("FRIDAY worker · %@", status.rawValue)
@@ -65,10 +79,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         worker.start()
     }
 
-    func sendText() {
-        guard let supervisor, let turn = state.beginTurn() else { return }
+    func sendText(scores: [Double]? = nil) {
+        guard let supervisor, let turn = state.beginTurn() else {
+            if scores != nil { supervisor?.microphone(.end) { _ in } }
+            return
+        }
         let generation = workerGeneration
-        supervisor.submit(turn.text, id: turn.id) { [weak self] result in
+        supervisor.submit(turn.text, id: turn.id, scores: scores) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self, self.workerGeneration == generation else { return }
                 self.state.finishTurn(turn.id, result: result)
@@ -95,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func resetConversation() {
         guard let supervisor, state.phase == .ready, state.worker == .ready else { return }
+        voice.cancel()
         if let plan = state.executing {
             state.requestCancel()
             supervisor.cancel(plan)
@@ -148,6 +166,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state.permission = .current()
     }
 
+    func windowWillClose(_ notification: Notification) { voice.cancel() }
+    func windowWillMiniaturize(_ notification: Notification) { voice.cancel() }
+    func applicationWillHide(_ notification: Notification) { voice.cancel() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
@@ -184,14 +206,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         phaseItem.title = "Application · " + state.phase.rawValue
         workerItem.title = "Worker · " + state.workerStatus
         stopItem.isEnabled = !stopped
-        statusItem?.button?.title = stopped ? "FRIDAY · Stopped" : "FRIDAY"
+        statusItem?.button?.title = stopped ? "FRIDAY · Stopped" :
+            state.mic == .recording ? "FRIDAY · Listening" : "FRIDAY"
         statusItem?.button?.toolTip = "FRIDAY · " + state.phase.rawValue + " · " + state.recordingStatus
     }
 
     func assistantWindow() -> NSWindow? {
         guard state.phase != .quitting else { return nil }
         if let window { return window }
-        let view = AssistantView(state: state, send: { [weak self] in self?.sendText() },
+        let view = AssistantView(state: state, voice: voice, send: { [weak self] in self?.sendText() },
                                  reset: { [weak self] in self?.resetConversation() },
                                  decide: { [weak self] plan, approve in self?.decide(plan, approve: approve) },
                                  stop: { [weak self] in self?.stop() },
@@ -199,6 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = NSHostingController(rootView: view)
         let panel = NSWindow(contentViewController: controller)
         panel.title = "FRIDAY"
+        panel.delegate = self
         panel.styleMask = [.titled, .closable, .miniaturizable]
         panel.isReleasedWhenClosed = false
         panel.setContentSize(controller.view.fittingSize)

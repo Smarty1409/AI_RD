@@ -62,9 +62,27 @@ final class WorkerSupervisor: @unchecked Sendable {
         }
     }
 
-    /// Only the shell can submit text. Bind to this child before queueing so
+    enum MicCommand: String { case request = "permission.request", check = "permission.status", end = "permission.revoke" }
+
+    func microphone(_ command: MicCommand, completion: @escaping @Sendable (Bool) -> Void) {
+        let target = gate.withLock { stopping ? nil : published }
+        queue.async {
+            guard self.active, let target, target === self.child, let client = self.client,
+                  self.proposal == nil else { completion(false); return }
+            do {
+                try client.send(command.rawValue, ["scope": .string("microphone")])
+                let event = try client.receive()
+                completion(self.active && event.kind == "permission.changed" && event.payload["allowed"] == .bool(true))
+            } catch {
+                self.failed(error)
+                completion(false)
+            }
+        }
+    }
+
+    /// Only the shell can submit a turn. Bind to this child before queueing so
     /// that even a queued request can never migrate across a recovery.
-    func submit(_ text: String, id: UUID,
+    func submit(_ text: String, id: UUID, scores: [Double]? = nil,
                 completion: @escaping @Sendable (ChatResult) -> Void) {
         let target = gate.withLock { stopping ? nil : published }
         queue.async {
@@ -73,9 +91,12 @@ final class WorkerSupervisor: @unchecked Sendable {
                 return
             }
             do {
-                let request = try client.send("conversation.submit", [
-                    "source": .string("text"), "text": .string(text)
-                ], requestID: id)
+                var packet: Fields = ["source": .string("text"), "text": .string(text)]
+                if let scores {
+                    packet["source"] = .string("voice")
+                    packet["confidence"] = .array(scores.map(IPCValue.number))
+                }
+                let request = try client.send("conversation.submit", packet, requestID: id)
                 let event = try client.receive(discovering: AppRegistry.query(text) != nil)
                 guard self.active else { return }
                 guard event.requestID == request else { throw IPCError.invalid }

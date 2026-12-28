@@ -4,6 +4,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -51,8 +52,10 @@ class NativeChat:
         self._journal = None
         self._flow = None
         self._last = None
+        self._take = None
 
     def close(self):
+        self._take = None
         self._flow = self._last = None
         if self.actions:
             self.actions.reject("disconnected")
@@ -107,7 +110,42 @@ class NativeChat:
                 items.append(f"{record.kind.capitalize()} • {record.name} = {record.value}")
         return _reply(". ".join(items) + ".")
 
+    def microphone(self, kind):
+        """One user-started native take. Never grant persistent CLI access."""
+        if not self.launcher:
+            return False
+        try:
+            self._planner(executor.authenticate())
+            if kind != "permission.status":
+                self.actions.reject("superseded")
+                self._take = None
+            if kind == "permission.revoke":
+                return False
+            owner = executor.workspace_identity()
+            revision = self.actions._revision()
+            if kind == "permission.request":
+                with self._journal.db:
+                    self._journal.log(None, "voice", "One bounded native microphone request")
+                self._take = owner, revision, time.monotonic() + 25
+            if self._take and self._take[:2] == (owner, revision) and time.monotonic() < self._take[2]:
+                return True
+        except (Stop, OSError, sqlite3.Error, ValueError):
+            pass
+        self._take = None
+        return False
+
+    def spoken(self, text, scores):
+        allowed = self.microphone("permission.status")
+        self._take = None
+        if not allowed:
+            return _error("denied")
+        if (not 1 <= len(scores) <= 128 or any(type(x) not in (float, int) or not 0.20 <= x <= 1 for x in scores)
+                or sum(scores) / len(scores) < 0.72):
+            return _clarify("I didn’t catch that clearly. Try another take or type the request.")
+        return self.respond(text)
+
     def respond(self, text):
+        self._take = None
         try:
             user = executor.authenticate()
             if self.actions:

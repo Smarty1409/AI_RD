@@ -48,9 +48,15 @@ def serve(reader: int, writer: int, *, chat=None) -> int:
                 continue  # WorkerChannel implements the v1 handshake and close.
             if command.kind == "session.ping":
                 channel.reply(command.request_id, "session.pong", {})
-            elif (command.kind == "conversation.submit" and chat is not None
-                  and command.payload["source"] == "text"):
-                kind, body = chat.respond(command.payload["text"])
+            elif (command.kind in ("permission.request", "permission.status", "permission.revoke")
+                  and chat and command.payload["scope"] == "microphone"):
+                channel.reply(command.request_id, "permission.changed",
+                              {"scope": "microphone", "allowed": chat.microphone(command.kind)})
+            elif command.kind == "conversation.submit" and chat is not None:
+                if command.payload["source"] == "voice":
+                    kind, body = chat.spoken(command.payload["text"], command.payload["confidence"])
+                else:
+                    kind, body = chat.respond(command.payload["text"])
                 channel.reply(command.request_id, kind, body)
             elif command.kind == "plan.reject" and chat and chat.actions:
                 chat.actions.reject()

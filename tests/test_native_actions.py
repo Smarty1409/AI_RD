@@ -357,3 +357,59 @@ def test_preflight_cancel_cannot_release_dispatch():
             assert error.value.state == "canceled"
     finally:
         os.close(writer)
+
+
+def test_one_native_take_does_not_grant_the_cli_or_authorize_execution(local):
+    _, journal, fake = local
+    chat = NativeChat(launcher=fake)
+    try:
+        assert not chat.microphone("permission.status")
+        assert chat.spoken("Open Calculator", [1])[0] == "protocol.error"
+        assert chat.microphone("permission.request")
+        assert chat.microphone("permission.status")
+        assert journal.microphone_permission() is None
+        kind, plan = chat.spoken("Open Calculator", [0.98, 1])
+        assert kind == "plan.preview" and plan["approval_required"]
+        assert not chat.microphone("permission.status")
+        assert chat.spoken("yes", [1])[0] == "protocol.error"
+        assert chat.microphone("permission.request")
+        assert chat.spoken("yes", [1])[0] == "conversation.reply"
+        assert not fake.calls and not chat.actions.pending
+        assert chat.microphone("permission.request")
+        assert not chat.microphone("permission.revoke")
+        assert chat.spoken("Open Calculator", [1])[0] == "protocol.error"
+    finally:
+        chat.close()
+
+
+@pytest.mark.parametrize("change", ["revoke", "timeout", "turn", "close"])
+def test_take_lost_on_change(local, change, monkeypatch):
+    _, journal, fake = local
+    chat = NativeChat(launcher=fake)
+    try:
+        assert chat.microphone("permission.request")
+        if change == "revoke":
+            journal.revoke_microphone()
+        elif change == "timeout":
+            monkeypatch.setattr("friday.native_chat.time.monotonic", lambda: float("inf"))
+        elif change == "turn":
+            chat.respond("hello")
+        else:
+            chat.close()
+        assert chat.spoken("Open Calculator", [1])[0] == "protocol.error"
+        assert not fake.calls
+    finally:
+        chat.close()
+
+
+@pytest.mark.parametrize("scores", [[], [0.19, 1, 1, 1], [0.7], [True], [float("nan")], [1]*129])
+def test_no_proposal_for_uncertain_transcript(local, scores):
+    _, _, fake = local
+    chat = NativeChat(launcher=fake)
+    try:
+        assert chat.microphone("permission.request")
+        assert chat.spoken("Open Calculator", scores)[0] == "conversation.clarify"
+        assert not chat.actions.pending and not fake.calls
+        assert not chat.microphone("permission.status")
+    finally:
+        chat.close()

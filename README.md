@@ -3,7 +3,13 @@
 FRIDAY is the user-facing name of Aryan's local AI research system. AI_RD
 is the repository and NN-001 is its neural-network research project.
 
-## Native Mac conversation and controlled launches · Stage 14A.5
+## Native Mac conversation, push-to-talk and controlled launches · Stage 14A.6
+
+Choose **Allow mic…** for the macOS prompt, then **Talk · 7s** for a single
+local English command. Wait for **Listening**, say “Open Calculator” and
+press **Finish** or wait for the timer. **Cancel** discards the take.
+Review the app and click **Approve once** yourself. Voice cannot approve.
+See [native voice controls](docs/stage14a.md#stage-14a6--native-push-to-talk).
 
 Open **build/FRIDAY.app** in Finder. Once **Python worker · Ready**
 appears, type **Summarize a sample** and press Return. Answer **sine** to

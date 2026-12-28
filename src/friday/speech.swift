@@ -29,25 +29,12 @@ final class Clip: @unchecked Sendable {
         }
     }
 
+    var frameCount: Int { lock.withLock { values.count } }
+
     func snapshot() -> [Float] { lock.withLock { values } }
 }
 
-func capture(seconds: Int) async throws -> ([Float], Double) {
-    guard (2...12).contains(seconds) else { throw VoiceError.input }
-    if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-        mark("PERMISSION")
-        guard await AVCaptureDevice.requestAccess(for: .audio) else { throw VoiceError.denied }
-    }
-    guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-          getppid() != 1 else { throw VoiceError.denied }
-    let engine = AVAudioEngine()
-    let input = engine.inputNode
-    let format = input.outputFormat(forBus: 0)
-    guard format.channelCount > 0, (8000...192000).contains(format.sampleRate),
-          format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else {
-        throw VoiceError.input
-    }
-    let clip = Clip(Int(format.sampleRate) * seconds)
+func installInputTap(_ input: AVAudioInputNode, format: AVAudioFormat, clip: Clip) throws {
     #if compiler(>=6.4)
     if #available(macOS 27.0, *) {
         try input.installAudioTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
@@ -67,6 +54,26 @@ func capture(seconds: Int) async throws -> ([Float], Double) {
         if let data = buffer.floatChannelData?[0] { clip.append(data, Int(buffer.frameLength)) }
     }
     #endif
+}
+
+#if !SWIFT_PACKAGE
+func capture(seconds: Int) async throws -> ([Float], Double) {
+    guard (2...12).contains(seconds) else { throw VoiceError.input }
+    if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+        mark("PERMISSION")
+        guard await AVCaptureDevice.requestAccess(for: .audio) else { throw VoiceError.denied }
+    }
+    guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+          getppid() != 1 else { throw VoiceError.denied }
+    let engine = AVAudioEngine()
+    let input = engine.inputNode
+    let format = input.outputFormat(forBus: 0)
+    guard format.channelCount > 0, (8000...192000).contains(format.sampleRate),
+          format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else {
+        throw VoiceError.input
+    }
+    let clip = Clip(Int(format.sampleRate) * seconds)
+    try installInputTap(input, format: format, clip: clip)
     defer {
         engine.stop()
         input.removeTap(onBus: 0)
@@ -84,6 +91,8 @@ func capture(seconds: Int) async throws -> ([Float], Double) {
     }
     return (clip.snapshot(), format.sampleRate)
 }
+
+#endif
 
 func convert(_ values: [Float], rate: Double, to format: AVAudioFormat) throws -> AVAudioPCMBuffer {
     guard !values.isEmpty, values.count <= Int(rate) * 12,
@@ -108,7 +117,7 @@ func convert(_ values: [Float], rate: Double, to format: AVAudioFormat) throws -
     return output
 }
 
-struct Transcript: Encodable {
+struct Transcript: Encodable, Sendable {
     let text: String
     let confidence: [Double]
 }
@@ -173,6 +182,7 @@ func transcribe(_ values: [Float], rate: Double) async throws -> Transcript {
     return try await results.value
 }
 
+#if !SWIFT_PACKAGE
 @main
 struct SpeechHelper {
     static func main() async {
@@ -200,3 +210,4 @@ struct SpeechHelper {
           catch { exit(Int32(VoiceError.recognition.rawValue)) }
     }
 }
+#endif

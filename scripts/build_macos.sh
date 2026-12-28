@@ -45,7 +45,7 @@ install -m 644 "$root/scripts/worker_bootstrap.py" "$bundle/Contents/Resources/w
     > "$bundle/Contents/Resources/worker.json"
 swift -warnings-as-errors "$root/macos/MakeIcon.swift" "$stage/FRIDAY.iconset"
 iconutil -c icns "$stage/FRIDAY.iconset" -o "$bundle/Contents/Resources/FRIDAY.icns"
-codesign --force --sign - --timestamp=none --options runtime "$bundle"
+codesign --force --sign - --timestamp=none --options runtime --entitlements "$root/macos/FRIDAY.entitlements" "$bundle"
 codesign --verify --strict -R='identifier "local.ai-rd.friday"' "$bundle"
 
 # Build and validate in isolation before touching a previous build.

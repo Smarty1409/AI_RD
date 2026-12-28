@@ -163,7 +163,9 @@ struct ActionTests {
         defer { app.shutDown() }
         for name in ["WhatsApp", "my browser", "Chrome", "Safari", "VS Code", "Discord", "Spotify",
                      "MissingFRIDAYApp123456"] {
-            let resolution = AppRegistry.resolve(name)
+            // Signature scans can take longer than a live input watchdog.
+            // Keep the shared AppKit actor responsive, as the supervisor does.
+            let resolution = await Task.detached { AppRegistry.resolve(name) }.value
             app.state.draft = "FRIDAY, open \(name)."
             app.sendText()
             try await waitFor { app.state.pending == nil }
