@@ -3,6 +3,7 @@ import Foundation
 
 enum ChatResult: Equatable, Sendable {
     case reply(String), clarification(String), error(String)
+    case proposal(ActionProposal), notice(String)
 }
 
 enum WorkerStatus: String, Sendable {
@@ -35,7 +36,9 @@ final class WorkerSupervisor: @unchecked Sendable {
     private var emergency = false
     private var published: Process?
 
-    // Queue-confined. No action dispatch, approvals or request retry queue.
+    private var canceledPlan: String?
+    // Queue-confined. A proposal belongs to this client only.
+    private var proposal: ActionProposal?
     private var started = false
     private var child: Process?
     private var client: IPCClient?
@@ -77,6 +80,10 @@ final class WorkerSupervisor: @unchecked Sendable {
                 guard self.active else { return }
                 guard event.requestID == request else { throw IPCError.invalid }
                 switch (event.kind, event.payload["text"]) {
+                case ("plan.preview", _):
+                    let plan = try ActionProposal(event: event, text: text)
+                    self.proposal = plan
+                    completion(.proposal(plan))
                 case ("conversation.reply", .string(let text)): completion(.reply(text))
                 case ("conversation.clarify", .string(let text)): completion(.clarification(text))
                 case ("protocol.error", _):
@@ -85,12 +92,69 @@ final class WorkerSupervisor: @unchecked Sendable {
                         ? "I can’t handle that request. Type help for supported tasks. Nothing ran."
                         : "Local planning is unavailable. Check the worker and try again."))
                 default:
-                    // Even a valid v1 plan.preview is outside this UI's authority.
                     throw IPCError.invalid
                 }
             } catch {
                 self.failed(error)
                 completion(.error("I lost the worker connection. Your message will not be retried."))
+            }
+        }
+    }
+
+    func cancel(_ plan: String) {
+        gate.withLock { canceledPlan = plan }
+    }
+
+    private func canceled(_ plan: String) -> Bool {
+        gate.withLock { stopping || canceledPlan == plan }
+    }
+
+    func decide(_ plan: ActionProposal, approve: Bool, completion: @escaping @Sendable (ChatResult) -> Void) {
+        queue.async {
+            guard self.active, let client = self.client, plan == self.proposal else {
+                completion(.error("This preview is no longer current."))
+                return
+            }
+            self.proposal = nil
+            do {
+                if !approve || plan.expired || self.canceled(plan.plan) {
+                    try client.send("plan.reject", ["plan_id": .string(plan.plan)])
+                    // A v1 rejection is one-way. Synchronize before accepting another turn.
+                    try client.send("session.ping")
+                    guard try client.receive().kind == "session.pong" else { throw IPCError.invalid }
+                    completion(.notice(plan.expired ? "Approval expired. Nothing ran." : "Declined. Nothing ran."))
+                    return
+                }
+                let request = try client.send("plan.approve", [
+                    "plan_id": .string(plan.plan), "approval_id": .string(plan.approval)
+                ])
+                let limit = ContinuousClock.now + .seconds(23)
+                var sentCancel = false
+                while self.active {
+                    guard ContinuousClock.now < limit else { throw IPCError.timeout }
+                    let event = try client.receive()
+                    guard event.requestID == request else { throw IPCError.invalid }
+                    switch event.kind {
+                    case "task.started", "task.progress":
+                        if self.canceled(plan.plan) && !sentCancel {
+                            try client.send("task.cancel", ["task_id": .string(plan.plan)])
+                            sentCancel = true
+                        }
+                        continue
+                    case "task.verified" where !self.canceled(plan.plan):
+                        completion(.notice(plan.target.evidence))
+                    case "task.canceled":
+                        completion(.notice("Canceled before dispatch."))
+                    case "task.failed", "protocol.error":
+                        completion(.error("Action refused or failed before launch. Request a fresh preview."))
+                    default:
+                        completion(.error("Outcome unknown. Check the target before trying again."))
+                    }
+                    return
+                }
+            } catch {
+                self.failed(error)
+                completion(.error("Session ended. Outcome unknown. Nothing will be retried."))
             }
         }
     }
@@ -183,6 +247,7 @@ final class WorkerSupervisor: @unchecked Sendable {
 
     @discardableResult
     private func disconnect(graceful: Bool) -> Bool {
+        proposal = nil
         if graceful, let client, !client.closed { _ = try? client.send("session.shutdown") }
         client?.close()
         client = nil

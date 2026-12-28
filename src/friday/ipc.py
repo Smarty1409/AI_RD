@@ -17,6 +17,21 @@ STEPS = {
     ("vscode.preflight", "AI_RD"), ("vscode.open_folder", "AI_RD"),
     ("research.inspect", "pendulum"), ("research.inspect", "sine"),
 }
+REGISTERED_APPS = ("Calculator", "TextEdit")
+
+
+def website(target):
+    """Canonical public-style HTTPS names and simple paths. Never a command or search."""
+    if (type(target) is not str or len(target) > 200 or not re.fullmatch(
+            r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}"
+            r"(?:/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)*/?", target)):
+        return False
+    host = target[8:].split("/")[0]
+    return (not any(label.startswith("xn--") for label in host.split("."))
+            and host.split(".")[-1] not in {"local", "localhost", "internal", "home", "lan",
+                                           "onion", "arpa", "invalid", "test", "example"})
+
+
 TASK_END = {"task.verified", "task.failed", "task.unknown", "task.canceled"}
 PERMISSIONS = {"permission.status", "permission.request", "permission.revoke"}
 
@@ -79,7 +94,10 @@ def _preview(body):
     for step in steps:
         _fields(step, "operation", "target")
         pair = (step["operation"], step["target"])
-        _require(all(type(item) is str for item in pair) and pair in STEPS and pair not in seen)
+        _require(all(type(item) is str for item in pair))
+        single = ((pair[0] == "app.open" and pair[1] in REGISTERED_APPS)
+                  or (pair[0] == "web.open" and website(pair[1])))
+        _require((pair in STEPS or (single and len(steps) == 1)) and pair not in seen)
         seen.add(pair)
 
 

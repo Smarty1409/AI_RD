@@ -1,4 +1,4 @@
-"""One offline, text-only conversation. There is no native approval or executor."""
+"""Offline conversation and a separate, explicit single-action proposal path."""
 
 import os
 import re
@@ -10,13 +10,14 @@ from types import SimpleNamespace
 from . import executor
 from .journal import Journal, Stop
 from .memory import SENSITIVE
+from .native_actions import NativeActions, explicit_target
 from .planning import OPERATIONS
 from .workflow import Preview, Workflow
 
 HELP = ("I can preview AI_RD and VS Code tasks, plan sample summaries, and look up permitted "
         "preferences. Try “Check AI_RD, then open it” or “Summarize a sample”. Nothing runs here.")
 NO_MEMORY = "I don't have permission to read memory for this workspace. Use FRIDAY’s CLI to review access."
-NO_EXECUTION = "This window only previews plans. I can’t approve or run a task here."
+NO_EXECUTION = "I can’t approve or run a task from a chat reply. Review a supported action and click Approve once."
 
 
 def _reply(text):
@@ -42,7 +43,9 @@ def _describe(preview):
 
 
 class NativeChat:
-    def __init__(self, *, verification_root=None):
+    def __init__(self, *, verification_root=None, launcher=None):
+        self.launcher = launcher
+        self.actions = None
         self._verification_root = verification_root
         self._scratch = None
         self._journal = None
@@ -51,6 +54,9 @@ class NativeChat:
 
     def close(self):
         self._flow = self._last = None
+        if self.actions:
+            self.actions.reject("disconnected")
+            self.actions = None
         if self._journal is not None:
             self._journal.db.close()
             self._journal = None
@@ -67,6 +73,8 @@ class NativeChat:
                                                             prefix=f"chat-{os.getpid()}-")
                 directory = Path(self._scratch.name)
             self._journal = Journal(directory)
+            if self.launcher:
+                self.actions = NativeActions(self._journal, self.launcher)
             # Workflow.prepare only needs a journal. Never construct an Executor
             # or expose confirm(), grant(), a model provider or a memory writer.
             self._flow = Workflow(SimpleNamespace(journal=self._journal), timeout=2)
@@ -102,6 +110,8 @@ class NativeChat:
     def respond(self, text):
         try:
             user = executor.authenticate()
+            if self.actions:
+                self.actions.reject("superseded")
             return self._turn(user, text)
         except Stop as exc:
             self._clear()
@@ -126,7 +136,9 @@ class NativeChat:
                    "hey friday", "who are you", "how are you"):
             return _reply("Hello! I’m FRIDAY. I can help plan local tasks. What would you like to do?")
         if key in ("help", "what can you do", "what can i ask you"):
-            return _reply(HELP)
+            return _reply(HELP if not self.launcher else
+                          "I can preview tasks and look up permitted preferences. Try “Open Calculator”, "
+                          "“Open AI_RD in VS Code” or “Open https://example.com”. Each launch requires your approval.")
         if key in ("thanks", "thank you"):
             return _reply("You’re welcome.")
         if key in ("run", "yes", "confirm", "approve", "execute", "run it", "do it", "go ahead"):
@@ -140,6 +152,17 @@ class NativeChat:
             return _reply(_describe(self._last))
 
         flow = self._planner(user)
+        if self.actions and not flow.question:
+            target = explicit_target(text)
+            if target:
+                self._clear()
+                proposal = self.actions.propose(target)
+                if proposal:
+                    return "plan.preview", proposal
+                if target.operation == executor.TOOL:
+                    return _reply("Preview • Open AI_RD in VS Code. Nothing has been run. "
+                                  "A current Stage 9 workspace grant is required.")
+                return _error("denied")
         preference = re.fullmatch(r"what(?: is|'s) my (?:preferred|usual|default) (sample|editor|project)", key)
         lookup = re.fullmatch(r"what do you remember(?: about ([a-z0-9_ ]{1,60}))?", key)
         if preference or lookup:

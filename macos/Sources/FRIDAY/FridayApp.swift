@@ -72,12 +72,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 guard let self, self.workerGeneration == generation else { return }
                 self.state.finishTurn(turn.id, result: result)
+                if case .proposal(let plan) = result {
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(until: plan.deadline, clock: .continuous)
+                        self?.decide(plan, approve: false)
+                    }
+                }
+            }
+        }
+    }
+
+    func decide(_ plan: ActionProposal, approve: Bool) {
+        guard let supervisor, let id = state.beginDecision(plan, approve: approve) else { return }
+        let generation = workerGeneration
+        supervisor.decide(plan, approve: approve) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, self.workerGeneration == generation else { return }
+                self.state.finishTurn(id, result: result)
             }
         }
     }
 
     func resetConversation() {
         guard let supervisor, state.phase == .ready, state.worker == .ready else { return }
+        if let plan = state.executing {
+            state.requestCancel()
+            supervisor.cancel(plan)
+            return
+        }
         // v1 task.cancel is for approved tasks only. Invalidate locally first,
         // then replace the whole session rather than racing a blocked read.
         let interrupted = state.pending != nil
@@ -171,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let window { return window }
         let view = AssistantView(state: state, send: { [weak self] in self?.sendText() },
                                  reset: { [weak self] in self?.resetConversation() },
+                                 decide: { [weak self] plan, approve in self?.decide(plan, approve: approve) },
                                  stop: { [weak self] in self?.stop() },
                                  quit: { [weak self] in self?.quitApp() })
         let controller = NSHostingController(rootView: view)

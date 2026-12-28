@@ -55,6 +55,9 @@ private extension Fields {
             switch (operation, target) {
             case ("vscode.preflight", "AI_RD"), ("vscode.open_folder", "AI_RD"),
                  ("research.inspect", "pendulum"), ("research.inspect", "sine"): break
+            case ("app.open", _), ("web.open", _):
+                guard steps.count == 1, ActionTarget(operation: operation, target: target) != nil
+                else { throw IPCError.invalid }
             default: throw IPCError.invalid
             }
             guard seen.insert([operation, target]).inserted else { throw IPCError.invalid }
@@ -249,5 +252,30 @@ final class IPCClient {
         default: throw IPCError.invalid
         }
         return true
+    }
+}
+
+struct ActionProposal: Equatable, Sendable {
+    let plan: String
+    let approval: String
+    let target: ActionTarget
+    let deadline: ContinuousClock.Instant
+    let expires: Date
+    var expired: Bool { ContinuousClock.now >= deadline || Date() >= expires }
+
+    init(event: IPCEvent, text: String, lifetime: Int = 60) throws {
+        let body = event.payload
+        guard event.kind == "plan.preview", body["approval_required"] == .bool(true),
+              case .string(let plan) = body["plan_id"], case .string(let approval) = body["approval_id"],
+              case .array(let steps) = body["steps"], steps.count == 1,
+              case .object(let step) = steps[0],
+              case .string(let operation) = step["operation"], case .string(let name) = step["target"],
+              let target = ActionTarget(operation: operation, target: name), target.matches(text)
+        else { throw IPCError.invalid }
+        self.plan = plan
+        self.approval = approval
+        self.target = target
+        deadline = .now + .seconds(lifetime)
+        expires = Date().addingTimeInterval(TimeInterval(lifetime))
     }
 }

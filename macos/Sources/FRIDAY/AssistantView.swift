@@ -5,6 +5,7 @@ struct AssistantView: View {
     @Bindable var state: ShellState
     let send: () -> Void
     let reset: () -> Void
+    let decide: (ActionProposal, Bool) -> Void
     let stop: () -> Void
     let quit: () -> Void
     @FocusState private var editing: Bool
@@ -18,7 +19,7 @@ struct AssistantView: View {
                     .resizable().frame(width: 54, height: 54).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("FRIDAY").font(.title.bold()).tracking(1.2)
-                    Text("On this Mac · Preview only").foregroundStyle(.secondary)
+                    Text("On this Mac · Approval required").foregroundStyle(.secondary)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 5) {
@@ -40,7 +41,11 @@ struct AssistantView: View {
                     .help("Clear this transcript and start a fresh worker session")
             }
 
-            transcript
+            if let proposal = state.proposal {
+                approvalCard(proposal)
+            } else {
+                transcript
+            }
             composer
             Text(statusDetail)
                 .font(.callout).foregroundStyle(.secondary)
@@ -85,7 +90,7 @@ struct AssistantView: View {
                         Text("What would you like to plan?").font(.title3.weight(.medium))
                         Text("Try a question or choose a starting point.")
                             .foregroundStyle(.secondary)
-                        ForEach(["Check AI_RD, then open it", "Summarize a sample",
+                        ForEach(["Open Calculator", "Open AI_RD in VS Code", "Summarize a sample",
                                  "What is my preferred sample?"], id: \.self) { example in
                             Button(example) {
                                 state.draft = example
@@ -120,14 +125,50 @@ struct AssistantView: View {
         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
     }
 
+    private func approvalCard(_ plan: ActionProposal) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Review action", systemImage: "lock.shield").font(.headline)
+                Spacer()
+                TimelineView(.periodic(from: .now, by: 1)) { tick in
+                    let seconds = max(0, Int(ceil(plan.expires.timeIntervalSince(tick.date))))
+                    Text("Expires in \(seconds)s").font(.callout.monospacedDigit())
+                }
+            }
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(plan.target.title).font(.title3.bold())
+                    Text(verbatim: plan.target.details).font(.system(.callout, design: .monospaced))
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    Text(plan.target.risk).font(.callout.weight(.medium))
+                    Text("One request only. Approval cannot be reused.")
+                        .foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                Button("Decline") { decide(plan, false) }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Approve once") { decide(plan, true) }
+                    .buttonStyle(.borderedProminent)
+            }.controlSize(.large)
+        }
+        .padding(16).frame(height: 248)
+        .background(.background, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.accentColor))
+    }
+
     private var composer: some View {
         HStack(spacing: 10) {
             if state.pending != nil {
                 ProgressView().controlSize(.small)
-                Text("Waiting for FRIDAY…").foregroundStyle(.secondary)
+                Text(state.cancelRequested ? "Canceling…" :
+                    state.executing == nil ? "Waiting for FRIDAY…" : "Checking action and verifying result…")
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel", action: reset).keyboardShortcut(.cancelAction)
-                    .help("Interrupt this request and reset the worker conversation")
+                    .disabled(state.cancelRequested)
+                    .help("Interrupt the request. An already dispatched action cannot be undone.")
             } else {
                 TextField("Ask FRIDAY…", text: $state.draft)
                     .textFieldStyle(.plain).focused($editing)
@@ -152,11 +193,11 @@ struct AssistantView: View {
     }
 
     private var statusDetail: String {
-        if stopped { return "FRIDAY is stopped. Quit and reopen the app to reset it." }
+        if stopped { return "FRIDAY is stopped. Check any interrupted action. Quit and reopen the app to reset it." }
         switch state.worker {
         case .invalid: return "Worker validation failed. Check the local installation and rebuild from trusted source."
         case .unavailable: return "Worker recovery stopped. Check the installation before reopening FRIDAY."
-        case .ready: return "Plans stay local. FRIDAY can read permitted memories and records planning events. This window cannot run actions."
+        case .ready: return "Only direct launch requests can be approved. Cancel cannot undo an action already sent to macOS."
         default: return "Waiting for a local worker connection. Messages are never resent automatically."
         }
     }

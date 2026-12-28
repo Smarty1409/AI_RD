@@ -3,16 +3,20 @@
 FRIDAY is the user-facing name of Aryan's local AI research system. AI_RD
 is the repository and NN-001 is its neural-network research project.
 
-## Native Mac text conversation · Stage 14A.4
+## Native Mac conversation and controlled launches · Stage 14A.5
 
 Open **build/FRIDAY.app** in Finder. Once **Python worker · Ready**
 appears, type **Summarize a sample** and press Return. Answer **sine** to
 preview the proposed task. Try **Check AI_RD**, then **Open it**, or ask
 **What is my preferred sample?** if you've granted FRIDAY memory access.
-The native conversation uses the offline planner. It cannot approve or run
-actions, edit memory or change grants. Existing CLI commands are unchanged.
+The offline planner still produces previews. For one direct launch, type
+**Open Calculator**, **Open AI_RD in VS Code** or **Open https://example.com**.
+Review the exact target and risk, then click **Approve once** or **Decline**.
+The workspace additionally requires the existing Stage 9 grant. No chat
+message can approve a launch, edit memory or change grants. The CLI is unchanged.
 
-**Cancel** interrupts a pending request and starts a fresh session.
+**Cancel** interrupts a pending chat request and starts a fresh session.
+During launch it requests cancellation. Already dispatched effects cannot be undone.
 **New chat** clears the visible conversation. Closing the window keeps the
 session alive. Choose **FRIDAY → Quit FRIDAY** to stop the app and worker.
 Emergency Stop disables the session until you quit and reopen FRIDAY.

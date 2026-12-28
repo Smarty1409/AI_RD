@@ -14,7 +14,7 @@ BASE = Path("/Library/Frameworks/Python.framework/Versions/3.14")
 MARKER = ".venv/lib/python3.14/site-packages/__editable__.ai_rd-0.2.0.pth"
 MODULES = (
     "ai_rd", "ai_rd.analysis", "friday", "friday.executor", "friday.ipc",
-    "friday.journal", "friday.memory", "friday.native_chat", "friday.planning", "friday.recall",
+    "friday.journal", "friday.memory", "friday.native_actions", "friday.native_chat", "friday.planning", "friday.recall",
     "friday.vscode", "friday.workflow", "friday.worker",
 )
 
@@ -120,7 +120,8 @@ def main():
     sys.meta_path.insert(0, finder)
     from friday import worker
     require(all(sys.modules[name].__loader__ is finder for name in MODULES))
-    return worker.main(root)
+    helper = checked(here.parents[1] / "Helpers/FridayLaunch")
+    return worker.main(root, helper, hashlib.sha256(helper.read_bytes()).hexdigest())
 
 
 if __name__ == "__main__":

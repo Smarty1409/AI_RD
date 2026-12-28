@@ -53,7 +53,23 @@ final class ShellState {
     var draft = ""
     private(set) var messages: [ChatLine] = []
     private(set) var pending: UUID?
-    var canSend: Bool { phase == .ready && worker == .ready && pending == nil }
+    private(set) var proposal: ActionProposal?
+    private(set) var executing: String?
+    private(set) var cancelRequested = false
+    var canSend: Bool { phase == .ready && worker == .ready && pending == nil && proposal == nil }
+
+    func beginDecision(_ plan: ActionProposal, approve: Bool) -> UUID? {
+        guard phase == .ready, worker == .ready, pending == nil, plan == proposal else { return nil }
+        proposal = nil
+        let id = UUID()
+        pending = id
+        executing = approve && !plan.expired ? plan.plan : nil
+        return id
+    }
+
+    func requestCancel() {
+        if executing != nil { cancelRequested = true }
+    }
 
     private func append(_ role: ChatLine.Role, _ text: String, id: UUID = UUID()) {
         messages.append(ChatLine(id: id, role: role, text: text))
@@ -87,7 +103,15 @@ final class ShellState {
     func finishTurn(_ id: UUID, result: ChatResult) {
         guard phase == .ready, worker == .ready, pending == id else { return }
         pending = nil
+        executing = nil
+        defer { cancelRequested = false }
         switch result {
+        case .proposal(let plan):
+            proposal = plan
+            append(.assistant, "Review this one-time request. No action has run.")
+        case .notice(let text):
+            append(.notice, cancelRequested && !text.hasPrefix("Canceled")
+                   ? "Cancellation requested. Check the target before retrying." : text)
         case .reply(let text): append(.assistant, text)
         case .clarification(let text): append(.clarification, text)
         case .error(let text): append(.problem, text)
@@ -102,6 +126,9 @@ final class ShellState {
             messages.removeAll()
         }
         pending = nil
+        proposal = nil
+        executing = nil
+        cancelRequested = false
         draft = ""
         worker = .starting
     }
@@ -109,10 +136,14 @@ final class ShellState {
     func reportWorker(_ status: WorkerStatus) {
         guard phase == .ready else { return }
         if worker == .ready && status != .ready {
-            append(.problem, pending == nil
+            append(.problem, executing != nil ? "Connection lost. The action outcome is unknown. Check before retrying."
+                   : pending == nil
                    ? "The worker session ended. Earlier messages are no longer in context."
                    : "The worker disconnected. Your last request was interrupted and won’t be retried.")
             pending = nil
+            proposal = nil
+            executing = nil
+            cancelRequested = false
         }
         worker = status
     }
@@ -141,6 +172,9 @@ final class ShellState {
         phase = .stopped
         worker = .stopped
         pending = nil
+        proposal = nil
+        executing = nil
+        cancelRequested = false
         draft = ""
         messages.removeAll()
         let handlers = stopHandlers

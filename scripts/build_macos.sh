@@ -27,6 +27,12 @@ bin="$(swift build "${options[@]}" --show-bin-path)"
 install -m 755 "$bin/FRIDAY" "$bundle/Contents/MacOS/FRIDAY"
 plutil -lint "$root/macos/Info.plist"
 install -m 644 "$root/macos/Info.plist" "$bundle/Contents/Info.plist"
+mkdir -p "$bundle/Contents/Helpers"
+helper="$bundle/Contents/Helpers/FridayLaunch"
+swiftc -parse-as-library -swift-version 6 -warnings-as-errors -O -target arm64-apple-macosx14.0 \
+    "$root/macos/Sources/FRIDAY/ActionTarget.swift" "$root/macos/FridayLaunch.swift" -o "$helper"
+codesign --force --sign - --timestamp=none --options runtime --identifier local.ai-rd.friday.launch "$helper"
+codesign --verify --strict -R='identifier "local.ai-rd.friday.launch"' "$helper"
 python="$root/.venv/bin/python"
 expected=/Library/Frameworks/Python.framework/Versions/3.14/bin/python3.14
 [[ "$(readlink "$python")" == python3.14 && "$(readlink "$root/.venv/bin/python3.14")" == "$expected" ]]

@@ -1,4 +1,4 @@
-# Stage 14A — Native FRIDAY application, local worker and text conversation
+# Stage 14A — Native FRIDAY application, local worker and controlled actions
 
 ## Launch on this Mac
 
@@ -33,9 +33,9 @@ not been notarized or packaged for distribution.
   the bundle to begin a fresh session. Try the other stop control and quit.
 
 Emergency Stop latches locally, clears the visible conversation, blocks
-reconnection and stops the owned worker even if it cannot answer. The shell
-has no audio engine, live approvals or action dispatch. It cannot stop
-separate CLI sessions.
+reconnection and stops the owned worker even if it cannot answer. Check
+any action that was already dispatched. Stop cannot close launched apps
+or cancel a separate CLI session. The native shell has no audio engine.
 
 ## Build and test from the repository root
 
@@ -230,3 +230,62 @@ for data retention, permissions, recovery and known limits.
   Launch Services reported one app and worker after 3.15 seconds on this
   run. Two reopens retained the same pair. No personal memories were
   inspected during verification.
+
+## Stage 14A.5 — Native approval and controlled launch
+
+The [approval decision](decisions/0013-native-action-approval.md) covers
+target validation, execution boundaries and recovery. Keep FRIDAY in
+the build directory. Use the window labeled **Approval required**.
+
+1. Wait for the Python worker to show **Ready**. In a fresh chat, type
+   **Open Calculator** and press Return. Check the exact Apple bundle
+   path and local risk classification. Calculator should not start yet.
+2. Choose **Decline** or press Escape. Verify the refusal. Repeat the
+   request and choose **Approve once** within 60 seconds to launch it.
+   Check the live app and FRIDAY's verification message.
+3. **Open TextEdit** is the other registered local launch. Existing
+   application windows may be restored.
+4. **Open AI_RD in VS Code** requires an existing valid Stage 9 workspace
+   grant as well as the click. If it is missing, FRIDAY shows a preview
+   and leaves the editor closed. The owner can review the existing
+   `friday status` and `friday grant` controls in the CLI. This increment
+   never grants access automatically.
+5. **Open https://example.com** displays the URL and external risk.
+   Approve only if you want the default browser to contact the site.
+   A verified handoff does not confirm page loading.
+6. To test expiry, leave a review open for over a minute. Request a new
+   preview after expiration. If the worker disconnects or an action is
+   interrupted, inspect the actual target before retrying.
+
+The existing `friday status` command shows recent production audit entries.
+The signed verification build uses an isolated journal, so its decisions
+do not populate your production history.
+
+### Stage 14A.5 software verification on 28 December 2026
+
+- The full Python suite passed 845 tests in 13.68 seconds. The 56 new
+  cases cover target validation, one-use approval, expiry on either clock,
+  grant replacement and revocation, stale and tampered plans, cancellation
+  via IPC, simulated launch and workspace evidence, timeouts and audit outcomes.
+- The Swift suite passed 49 tests in 3.645 seconds. The seven additions
+  check target substitution, website rules, one-use state, expiry, real
+  proposal and decline exchanges, Emergency Stop and a worker crash during
+  review. No automated test clicked Approve once on a real action.
+- Both the signed verification app and its nested launch helper passed
+  strict local signature verification. The standalone helper refused an
+  unregistered operation and a caller outside the native process chain.
+  The two existing Command Line Tools linker search-path warnings remain.
+- **Physical acceptance pending.** The signed verification app was launched.
+  Calculator was absent before the trial. macOS prompted about Desktop
+  access for the rebuilt development app. The user reported declining the
+  permission and could not perform the approval click. The worker was
+  observed, but no approval, dispatch or Calculator launch was observed.
+  The verification app and worker exited. There is no live success claim
+  for Calculator, TextEdit, the VS Code workspace or a browser handoff.
+
+For a later physical check, use the signed `build/verification/FRIDAY.app`
+with its isolated test journal and the steps above. Check the window heading
+**Approval required**. A previous running copy may still say **Preview only**.
+If macOS blocks access, stop the test. Any permission change is the owner's
+decision. Once ready to replace the old Finder build, quit it after saving
+any needed conversation details, then run the regular build command above.
