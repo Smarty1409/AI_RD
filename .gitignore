@@ -4,6 +4,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 build/
+/macos/.build/
 dist/
 .pytest_cache/
 .coverage

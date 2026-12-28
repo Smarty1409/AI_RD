@@ -1,0 +1,166 @@
+import AppKit
+import SwiftUI
+
+@main
+struct FridayApp {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        // A normal termination signal must follow the same cleanup path as Quit.
+        signal(SIGTERM, SIG_IGN)
+        let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        termination.setEventHandler { app.terminate(nil) }
+        termination.resume()
+        withExtendedLifetime((delegate, termination)) { app.run() }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let state = ShellState(permission: .current())
+    private(set) var statusItem: NSStatusItem?
+    private(set) var window: NSWindow?
+    private let phaseItem = NSMenuItem()
+    private let workerItem = NSMenuItem()
+    private let stopItem = NSMenuItem()
+    private var supervisor: WorkerSupervisor?
+    private var terminating = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = item
+        item.menu = makeMenu()
+        showAssistant()
+        startWorker()
+    }
+
+    func startWorker(bundle: URL = Bundle.main.bundleURL) {
+        guard supervisor == nil, state.phase == .ready else { return }
+        let worker = WorkerSupervisor(bundle: bundle) { [weak self] status, _ in
+            DispatchQueue.main.async {
+                guard let self, self.state.phase == .ready, self.state.worker != status else { return }
+                self.state.reportWorker(status)
+                self.updateMenu()
+                NSLog("FRIDAY worker · %@", status.rawValue)
+            }
+        }
+        supervisor = worker
+        state.onStop { [weak self] in
+            guard let self, !self.terminating else { return }
+            self.supervisor?.stop(emergency: true)
+        }
+        worker.start()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let supervisor else { return .terminateNow }
+        guard !terminating else { return .terminateLater }
+        terminating = true
+        state.prepareToQuit()
+        supervisor.stop(emergency: false) { clean in
+            // terminateLater runs a nested AppKit event loop. Quit can itself
+            // originate on the main dispatch queue, so do not queue behind it.
+            RunLoop.main.perform(inModes: [.common, .default, .modalPanel]) {
+                MainActor.assumeIsolated {
+                    NSLog("FRIDAY worker · %@", clean ? "Clean shutdown" : "Unclean shutdown")
+                    NSApp.reply(toApplicationShouldTerminate: true)
+                }
+            }
+        }
+        return .terminateLater
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showAssistant()
+        return true
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        state.permission = .current()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        shutDown()
+    }
+
+    func makeMenu() -> NSMenu {
+        let menu = NSMenu(title: "FRIDAY")
+        menu.autoenablesItems = false
+        phaseItem.isEnabled = false
+        menu.addItem(phaseItem)
+        workerItem.isEnabled = false
+        menu.addItem(workerItem)
+        menu.addItem(.separator())
+        let show = menu.addItem(withTitle: "Show FRIDAY", action: #selector(showAssistant), keyEquivalent: "")
+        show.target = self
+        stopItem.title = "Emergency Stop"
+        stopItem.target = self
+        stopItem.action = #selector(stop)
+        stopItem.keyEquivalent = "."
+        menu.addItem(stopItem)
+        menu.addItem(.separator())
+        let quit = menu.addItem(withTitle: "Quit FRIDAY", action: #selector(quitApp), keyEquivalent: "q")
+        quit.target = self
+        state.onStop { [weak self] in self?.updateMenu() }
+        updateMenu()
+        return menu
+    }
+
+    private func updateMenu() {
+        let stopped = state.phase != .ready
+        phaseItem.title = "Application · " + state.phase.rawValue
+        workerItem.title = "Worker · " + state.workerStatus
+        stopItem.isEnabled = !stopped
+        statusItem?.button?.title = stopped ? "FRIDAY · Stopped" : "FRIDAY"
+        statusItem?.button?.toolTip = "FRIDAY · " + state.phase.rawValue + " · " + state.recordingStatus
+    }
+
+    func assistantWindow() -> NSWindow? {
+        guard state.phase != .quitting else { return nil }
+        if let window { return window }
+        let view = AssistantView(state: state, stop: { [weak self] in self?.stop() },
+                                 quit: { [weak self] in self?.quitApp() })
+        let controller = NSHostingController(rootView: view)
+        let panel = NSWindow(contentViewController: controller)
+        panel.title = "FRIDAY"
+        panel.styleMask = [.titled, .closable, .miniaturizable]
+        panel.isReleasedWhenClosed = false
+        panel.setContentSize(controller.view.fittingSize)
+        panel.center()
+        window = panel
+        return panel
+    }
+
+    @objc func showAssistant() {
+        guard let panel = assistantWindow() else { return }
+        state.permission = .current()
+        NSApp.activate()
+        if panel.isMiniaturized { panel.deminiaturize(nil) }
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func stop() {
+        state.emergencyStop()
+    }
+
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
+    }
+
+    func shutDown() {
+        state.prepareToQuit()
+        supervisor = nil
+        if let statusItem {
+            NSStatusBar.system.removeStatusItem(statusItem)
+            self.statusItem = nil
+        }
+        window?.orderOut(nil)
+        window = nil
+    }
+}
