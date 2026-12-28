@@ -3,13 +3,19 @@
 FRIDAY is the user-facing name of Aryan's local AI research system. AI_RD
 is the repository and NN-001 is its neural-network research project.
 
-## Native Mac application and Python worker · Stage 14A.3
+## Native Mac text conversation · Stage 14A.4
 
-Open **build/FRIDAY.app** in Finder. Wait for **Python worker · Ready**
-after the IPC handshake and first health check. Closing the window leaves
-the worker running. Choose **FRIDAY → Quit FRIDAY** to stop both. Emergency
-Stop disables the session until the next launch. The native interface
-supports worker lifecycle only. Voice, chat and execution remain in the CLI.
+Open **build/FRIDAY.app** in Finder. Once **Python worker · Ready**
+appears, type **Summarize a sample** and press Return. Answer **sine** to
+preview the proposed task. Try **Check AI_RD**, then **Open it**, or ask
+**What is my preferred sample?** if you've granted FRIDAY memory access.
+The native conversation uses the offline planner. It cannot approve or run
+actions, edit memory or change grants. Existing CLI commands are unchanged.
+
+**Cancel** interrupts a pending request and starts a fresh session.
+**New chat** clears the visible conversation. Closing the window keeps the
+session alive. Choose **FRIDAY → Quit FRIDAY** to stop the app and worker.
+Emergency Stop disables the session until you quit and reopen FRIDAY.
 
 Build locally with `./scripts/build_macos.sh` after reviewing the checkout.
 The development bundle pins the local interpreter, installation and Python

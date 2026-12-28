@@ -113,10 +113,10 @@ final class IPCClient {
     }
 
     @discardableResult
-    func send(_ kind: String, _ body: Fields = [:]) throws -> String {
+    func send(_ kind: String, _ body: Fields = [:], requestID: UUID = UUID()) throws -> String {
         guard !closed else { throw IPCError.closed }
         do {
-            let id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+            let id = requestID.uuidString.lowercased().replacingOccurrences(of: "-", with: "")
             try reserve(id)
             guard outgoing < 4096 else { throw IPCError.invalid }
             try prepare(id, kind, body)

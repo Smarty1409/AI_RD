@@ -14,7 +14,7 @@ BASE = Path("/Library/Frameworks/Python.framework/Versions/3.14")
 MARKER = ".venv/lib/python3.14/site-packages/__editable__.ai_rd-0.2.0.pth"
 MODULES = (
     "ai_rd", "ai_rd.analysis", "friday", "friday.executor", "friday.ipc",
-    "friday.journal", "friday.memory", "friday.planning", "friday.recall",
+    "friday.journal", "friday.memory", "friday.native_chat", "friday.planning", "friday.recall",
     "friday.vscode", "friday.workflow", "friday.worker",
 )
 

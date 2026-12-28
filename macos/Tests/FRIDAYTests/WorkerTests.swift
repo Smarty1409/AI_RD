@@ -47,8 +47,18 @@ struct WorkerTests {
             let request = try channel.send("session.ping")
             #expect(try channel.receive() == IPCEvent(requestID: request, kind: "session.pong", payload: [:]))
         }
+        // The same request that was unavailable in 14A.3 now returns only a
+        // text preview. It must never create an approval or a verified event.
+        let id = try channel.send("conversation.submit", [
+            "source": .string("text"), "text": .string("Open my AI_RD project in VS Code")
+        ])
+        let response = try channel.receive()
+        #expect(response.kind == "conversation.reply" && response.requestID == id)
+        guard case .string(let preview) = response.payload["text"] else { throw IPCError.invalid }
+        #expect(preview.contains("AI_RD") && preview.contains("Nothing has been run"))
         let denied: [(String, Fields)] = [
-            ("conversation.submit", ["source": .string("text"), "text": .string("Open my AI_RD project in VS Code")]),
+            ("conversation.submit", ["source": .string("voice"), "text": .string("Open my AI_RD project in VS Code"),
+                                     "confidence": .array([.integer(1)])]),
             ("permission.request", ["scope": .string("workspace")]),
             ("permission.revoke", ["scope": .string("memory.read")]),
         ]

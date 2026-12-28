@@ -1,4 +1,4 @@
-# Stage 14A — Native FRIDAY application and local worker
+# Stage 14A — Native FRIDAY application, local worker and text conversation
 
 ## Launch on this Mac
 
@@ -32,9 +32,10 @@ not been notarized or packaged for distribution.
 - Choose **Quit FRIDAY**. Confirm the menu item disappears. Double-click
   the bundle to begin a fresh session. Try the other stop control and quit.
 
-Emergency Stop latches locally, blocks reconnection and stops the owned
-worker even if it cannot answer. The shell has no audio engine, live
-approvals or action dispatch. It cannot stop separate CLI sessions.
+Emergency Stop latches locally, clears the visible conversation, blocks
+reconnection and stops the owned worker even if it cannot answer. The shell
+has no audio engine, live approvals or action dispatch. It cannot stop
+separate CLI sessions.
 
 ## Build and test from the repository root
 
@@ -179,3 +180,53 @@ the failure before restarting. The app never replays a request.
   20-second idle watchdog. One RSS sample showed 92,064 KiB for FRIDAY
   and 28,768 KiB for Python. This snapshot cannot establish peak usage or the amount
   of unique memory. No sleep, battery or long-duration benchmark was run.
+
+## Stage 14A.4 — Native text conversation
+
+Wait for **Python worker · Ready**, enter one line of up to 400 Unicode
+scalars, and press Return or **Send**. Example buttons fill the field for
+review. They do not submit a request.
+
+| First message | Follow-up | Expected response |
+| --- | --- | --- |
+| Hello, FRIDAY! | What can you do? | Greeting and offline help |
+| Summarize the sine or pendulum sample | pendulum | Clarification, then a sample preview |
+| Check AI_RD | Open it | Two related previews for the same workspace |
+| Check AI_RD then open it | Run | Ordered preview, then an execution refusal |
+| What is my preferred sample? | Inspect my preferred sample | Current authorized preference and preview, or a memory permission notice |
+| What do you remember about morning? | Run my morning workflow | Matching saved information and a preview if the workflow exists and access is allowed |
+
+Use **Cancel** or Escape while a message is pending. The old conversation
+ends. **New chat** clears the transcript and starts a clean worker session.
+Typing **cancel** while answering a clarification clears the current
+question and previous preview. **Emergency Stop** blocks further requests
+until the app is relaunched. Memory changes and execution remain under
+the existing CLI controls. See the [native text decision](decisions/0012-native-text-preview.md)
+for data retention, permissions, recovery and known limits.
+
+### Verification on 28 December 2026
+
+- All 789 Python tests passed in 15.15 seconds. The 20 new conversation
+  cases include authorized retrieval, revocation, correction, deletion,
+  expired and uncertain records, identity checks, session isolation,
+  clarification and refusal of unsupported or sensitive requests.
+- All 42 Swift tests passed on three consecutive runs in 2.914, 2.752
+  and 2.671 seconds. The AppKit field test entered a greeting, submitted
+  with Return and received a correlated reply in the window. The earlier
+  worker test now requires a text preview for the previously unavailable
+  workspace request and retains denial checks for permission changes
+  and voice submissions.
+- Suspending Python during a message verified that Cancel and Emergency
+  Stop each returned within the 250 ms test bound. Mid-turn process loss
+  reported interruption, cleared context and did not resubmit the message.
+  All six application lifecycle trials passed, including checks for
+  orphaned test workers.
+- A separate live IPC check used a synthetic preference in the verification
+  worker's temporary SQLite database. Read access enabled retrieval.
+  Revocation prevented both a fresh lookup and repetition of the recalled
+  preview. The journal showed one preview-only event and no executable
+  plan, started step or verified action. The fixture was removed on exit.
+- The signed Finder executable and manifest matched the verification build.
+  Launch Services reported one app and worker after 3.15 seconds on this
+  run. Two reopens retained the same pair. No personal memories were
+  inspected during verification.

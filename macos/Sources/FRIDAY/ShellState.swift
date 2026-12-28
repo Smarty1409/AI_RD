@@ -1,6 +1,19 @@
 import AVFoundation
 import Observation
 
+struct ChatLine: Identifiable, Equatable {
+    enum Role: String {
+        case user = "You"
+        case assistant = "FRIDAY"
+        case clarification = "FRIDAY · Clarification"
+        case problem = "Request error"
+        case notice = "Session"
+    }
+    let id: UUID
+    let role: Role
+    let text: String
+}
+
 enum MicrophonePermission: String {
     case undetermined = "Not determined"
     case authorized = "Allowed"
@@ -37,9 +50,70 @@ final class ShellState {
 
     private(set) var worker = WorkerStatus.offline
     var workerStatus: String { worker.rawValue }
+    var draft = ""
+    private(set) var messages: [ChatLine] = []
+    private(set) var pending: UUID?
+    var canSend: Bool { phase == .ready && worker == .ready && pending == nil }
+
+    private func append(_ role: ChatLine.Role, _ text: String, id: UUID = UUID()) {
+        messages.append(ChatLine(id: id, role: role, text: text))
+        if messages.count > 60 { messages.removeFirst(messages.count - 60) }
+    }
+
+    func beginTurn() -> (id: UUID, text: String)? {
+        guard canSend else { return nil }
+        let text = draft.trimmingCharacters(in: .whitespaces)
+        guard (1...400).contains(text.unicodeScalars.count),
+              text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }),
+              !text.allSatisfy(\.isWhitespace) else {
+            append(.problem, "Enter one line with 1 to 400 characters.")
+            return nil
+        }
+        // Avoid retaining likely secrets in the on-screen transcript. Python
+        // independently applies the existing memory policy before planning.
+        guard text.range(of: #"(?i)pass(word|phrase|wd|code)|\bpwd\b|token|secret|credential|(api|access|private)[ _-]?key|bearer|cookie|auth|sessionid|ssh|keychain|\b(pin|otp|keys?)\b|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA[0-9A-Z]|-----BEGIN "#,
+                         options: .regularExpression) == nil else {
+            draft = ""
+            append(.problem, "Please leave passwords, keys and other credentials out of chat.")
+            return nil
+        }
+        let id = UUID()
+        pending = id
+        draft = ""
+        append(.user, text, id: id)
+        return (id, text)
+    }
+
+    func finishTurn(_ id: UUID, result: ChatResult) {
+        guard phase == .ready, worker == .ready, pending == id else { return }
+        pending = nil
+        switch result {
+        case .reply(let text): append(.assistant, text)
+        case .clarification(let text): append(.clarification, text)
+        case .error(let text): append(.problem, text)
+        }
+    }
+
+    func resetChat() {
+        guard phase == .ready else { return }
+        if pending != nil {
+            append(.notice, "Canceled. The next message starts a fresh conversation.")
+        } else {
+            messages.removeAll()
+        }
+        pending = nil
+        draft = ""
+        worker = .starting
+    }
 
     func reportWorker(_ status: WorkerStatus) {
         guard phase == .ready else { return }
+        if worker == .ready && status != .ready {
+            append(.problem, pending == nil
+                   ? "The worker session ended. Earlier messages are no longer in context."
+                   : "The worker disconnected. Your last request was interrupted and won’t be retried.")
+            pending = nil
+        }
         worker = status
     }
 
@@ -66,6 +140,9 @@ final class ShellState {
         guard phase == .ready else { return }
         phase = .stopped
         worker = .stopped
+        pending = nil
+        draft = ""
+        messages.removeAll()
         let handlers = stopHandlers
         stopHandlers.removeAll()
         for handler in handlers { handler() }

@@ -1,0 +1,157 @@
+"""One offline, text-only conversation. There is no native approval or executor."""
+
+import os
+import re
+import sqlite3
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+from . import executor
+from .journal import Journal, Stop
+from .memory import SENSITIVE
+from .planning import OPERATIONS
+from .workflow import Preview, Workflow
+
+HELP = ("I can preview AI_RD and VS Code tasks, plan sample summaries, and look up permitted "
+        "preferences. Try “Check AI_RD, then open it” or “Summarize a sample”. Nothing runs here.")
+NO_MEMORY = "I don't have permission to read memory for this workspace. Use FRIDAY’s CLI to review access."
+NO_EXECUTION = "This window only previews plans. I can’t approve or run a task here."
+
+
+def _reply(text):
+    return "conversation.reply", {"text": text}
+
+
+def _clarify(text):
+    return "conversation.clarify", {"text": text}
+
+
+def _error(code):
+    return "protocol.error", {"code": code}
+
+
+def _describe(preview):
+    if preview.plan.channel:
+        steps = [f"Find and play the latest eligible YouTube video from {preview.plan.channel}"]
+    else:
+        steps = [OPERATIONS[key][2] for key in preview.plan.intents]
+    origin = f" using your {preview.source}" if preview.recall else ""
+    ordered = "  ".join(f"{i}. {step}." for i, step in enumerate(steps, 1))
+    return f"Preview{origin} • {ordered}  Nothing has been run."
+
+
+class NativeChat:
+    def __init__(self, *, verification_root=None):
+        self._verification_root = verification_root
+        self._scratch = None
+        self._journal = None
+        self._flow = None
+        self._last = None
+
+    def close(self):
+        self._flow = self._last = None
+        if self._journal is not None:
+            self._journal.db.close()
+            self._journal = None
+        if self._scratch:
+            self._scratch.cleanup()
+            self._scratch = None
+
+    def _planner(self, user):
+        if self._flow is None:
+            if self._verification_root is None:
+                directory = Path(user.pw_dir) / "Library/Application Support/FRIDAY"
+            else:
+                self._scratch = tempfile.TemporaryDirectory(dir=self._verification_root,
+                                                            prefix=f"chat-{os.getpid()}-")
+                directory = Path(self._scratch.name)
+            self._journal = Journal(directory)
+            # Workflow.prepare only needs a journal. Never construct an Executor
+            # or expose confirm(), grant(), a model provider or a memory writer.
+            self._flow = Workflow(SimpleNamespace(journal=self._journal), timeout=2)
+        return self._flow
+
+    def _clear(self):
+        if self._flow:
+            self._flow.discard()
+        self._last = None
+
+    @staticmethod
+    def _memory(reader, field, query):
+        access = reader.access()
+        if not access:
+            return _reply(NO_MEMORY)
+        if field:
+            record = reader.exact("preference", field)
+            records = [record] if record else []
+        else:
+            records = reader.search(query or "preference", limit=3)
+        if reader.access() != access or not reader.current([r.revision for r in records]):
+            return _reply(NO_MEMORY)
+        if not records:
+            return _reply("No current match. Ask “What do you remember about …?” with a project or workflow name.")
+        items = []
+        for record in records:
+            if record.kind == "history":
+                items.append(f"Past task • {record.value}")
+            else:
+                items.append(f"{record.kind.capitalize()} • {record.name} = {record.value}")
+        return _reply(". ".join(items) + ".")
+
+    def respond(self, text):
+        try:
+            user = executor.authenticate()
+            return self._turn(user, text)
+        except Stop as exc:
+            self._clear()
+            if exc.state == "clarify":
+                return _clarify(exc.detail)
+            if exc.state == "revoked" or "memory read access" in exc.detail.lower():
+                return _reply(NO_MEMORY)
+            return _error("denied" if exc.state == "denied" else "unavailable")
+        except (sqlite3.Error, OSError, ValueError):
+            self.close()
+            return _error("unavailable")
+
+    def _turn(self, user, text):
+        key = " ".join(text.lower().strip(" .?!").split())
+        if SENSITIVE.search(text):
+            self._clear()
+            return _error("denied")
+        if key in ("cancel", "stop", "never mind", "start over"):
+            self._clear()
+            return _reply("I cleared the current plan and question. Nothing was run.")
+        if key in ("hi", "hello", "hey", "hello friday", "hi friday", "hello, friday",
+                   "hey friday", "who are you", "how are you"):
+            return _reply("Hello! I’m FRIDAY. I can help plan local tasks. What would you like to do?")
+        if key in ("help", "what can you do", "what can i ask you"):
+            return _reply(HELP)
+        if key in ("thanks", "thank you"):
+            return _reply("You’re welcome.")
+        if key in ("run", "yes", "confirm", "approve", "execute", "run it", "do it", "go ahead"):
+            return _reply(NO_EXECUTION)
+        if key.startswith("run ") and "workflow" not in key.split():
+            return _error("denied")
+        if key in ("repeat the plan", "what was the plan", "what was my last plan"):
+            if not self._last:
+                return _reply("There is no previous plan in this conversation.")
+            self._flow.context.validate(self._last.recall)
+            return _reply(_describe(self._last))
+
+        flow = self._planner(user)
+        preference = re.fullmatch(r"what(?: is|'s) my (?:preferred|usual|default) (sample|editor|project)", key)
+        lookup = re.fullmatch(r"what do you remember(?: about ([a-z0-9_ ]{1,60}))?", key)
+        if preference or lookup:
+            return self._memory(flow.context.reader, preference and preference[1], lookup and lookup[1])
+
+        if key == "open it" and not flow.question and self._last and self._last.plan.intents[-1] == "check":
+            flow.context.validate(self._last.recall)
+            text = "Open AI_RD in VS Code"
+        self._last = None
+        result = flow.prepare(text, preview_only=True)
+        if isinstance(result, Preview):
+            flow.context.validate(result.recall)
+            self._last = result
+            return _reply(_describe(result))
+        return _clarify(result)

@@ -1,6 +1,10 @@
 import Darwin
 import Foundation
 
+enum ChatResult: Equatable, Sendable {
+    case reply(String), clarification(String), error(String)
+}
+
 enum WorkerStatus: String, Sendable {
     case offline = "Not connected"
     case starting = "Starting"
@@ -31,7 +35,7 @@ final class WorkerSupervisor: @unchecked Sendable {
     private var emergency = false
     private var published: Process?
 
-    // Queue-confined. No conversations, actions, approvals or retry queue.
+    // Queue-confined. No action dispatch, approvals or request retry queue.
     private var started = false
     private var child: Process?
     private var client: IPCClient?
@@ -45,12 +49,49 @@ final class WorkerSupervisor: @unchecked Sendable {
     }
 
     private var active: Bool { gate.withLock { !stopping } }
+    var workerPID: pid_t? { gate.withLock { published?.processIdentifier } }
 
     func start() {
         queue.async {
             guard !self.started else { return }
             self.started = true
             self.connect()
+        }
+    }
+
+    /// Only the shell can submit text. Bind to this child before queueing so
+    /// that even a queued request can never migrate across a recovery.
+    func submit(_ text: String, id: UUID,
+                completion: @escaping @Sendable (ChatResult) -> Void) {
+        let target = gate.withLock { stopping ? nil : published }
+        queue.async {
+            guard self.active, let target, target === self.child, let client = self.client else {
+                completion(.error("The session ended. Please send a new request."))
+                return
+            }
+            do {
+                let request = try client.send("conversation.submit", [
+                    "source": .string("text"), "text": .string(text)
+                ], requestID: id)
+                let event = try client.receive()
+                guard self.active else { return }
+                guard event.requestID == request else { throw IPCError.invalid }
+                switch (event.kind, event.payload["text"]) {
+                case ("conversation.reply", .string(let text)): completion(.reply(text))
+                case ("conversation.clarify", .string(let text)): completion(.clarification(text))
+                case ("protocol.error", _):
+                    let denied = event.payload["code"] == .string("denied")
+                    completion(.error(denied
+                        ? "I can’t handle that request. Type help for supported tasks. Nothing ran."
+                        : "Local planning is unavailable. Check the worker and try again."))
+                default:
+                    // Even a valid v1 plan.preview is outside this UI's authority.
+                    throw IPCError.invalid
+                }
+            } catch {
+                self.failed(error)
+                completion(.error("I lost the worker connection. Your message will not be retried."))
+            }
         }
     }
 

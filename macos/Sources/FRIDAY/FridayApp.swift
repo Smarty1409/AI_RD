@@ -26,7 +26,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let workerItem = NSMenuItem()
     private let stopItem = NSMenuItem()
     private var supervisor: WorkerSupervisor?
+    var workerPID: pid_t? { supervisor?.workerPID }
+    private var workerGeneration = UUID()
+    private var workerBundle = Bundle.main.bundleURL
     private var terminating = false
+
+    override init() {
+        super.init()
+        state.onStop { [weak self] in
+            guard let self, !self.terminating else { return }
+            self.workerGeneration = UUID()
+            self.supervisor?.stop(emergency: true)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -38,20 +50,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func startWorker(bundle: URL = Bundle.main.bundleURL) {
         guard supervisor == nil, state.phase == .ready else { return }
+        workerBundle = bundle
+        let generation = workerGeneration
         let worker = WorkerSupervisor(bundle: bundle) { [weak self] status, _ in
             DispatchQueue.main.async {
-                guard let self, self.state.phase == .ready, self.state.worker != status else { return }
+                guard let self, self.workerGeneration == generation, self.state.phase == .ready,
+                      self.state.worker != status else { return }
                 self.state.reportWorker(status)
                 self.updateMenu()
                 NSLog("FRIDAY worker · %@", status.rawValue)
             }
         }
         supervisor = worker
-        state.onStop { [weak self] in
-            guard let self, !self.terminating else { return }
-            self.supervisor?.stop(emergency: true)
-        }
         worker.start()
+    }
+
+    func sendText() {
+        guard let supervisor, let turn = state.beginTurn() else { return }
+        let generation = workerGeneration
+        supervisor.submit(turn.text, id: turn.id) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, self.workerGeneration == generation else { return }
+                self.state.finishTurn(turn.id, result: result)
+            }
+        }
+    }
+
+    func resetConversation() {
+        guard let supervisor, state.phase == .ready, state.worker == .ready else { return }
+        // v1 task.cancel is for approved tasks only. Invalidate locally first,
+        // then replace the whole session rather than racing a blocked read.
+        let interrupted = state.pending != nil
+        let generation = UUID()
+        workerGeneration = generation
+        state.resetChat()
+        updateMenu()
+        supervisor.stop(emergency: interrupted) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.workerGeneration == generation, self.state.phase == .ready else { return }
+                guard self.workerPID == nil else {
+                    self.state.reportWorker(.unavailable)
+                    self.updateMenu()
+                    return
+                }
+                self.supervisor = nil
+                self.startWorker(bundle: self.workerBundle)
+            }
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -124,7 +169,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func assistantWindow() -> NSWindow? {
         guard state.phase != .quitting else { return nil }
         if let window { return window }
-        let view = AssistantView(state: state, stop: { [weak self] in self?.stop() },
+        let view = AssistantView(state: state, send: { [weak self] in self?.sendText() },
+                                 reset: { [weak self] in self?.resetConversation() },
+                                 stop: { [weak self] in self?.stop() },
                                  quit: { [weak self] in self?.quitApp() })
         let controller = NSHostingController(rootView: view)
         let panel = NSWindow(contentViewController: controller)
