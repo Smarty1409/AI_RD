@@ -19,7 +19,7 @@ struct AssistantView: View {
                     .resizable().frame(width: 54, height: 54).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("FRIDAY").font(.title.bold()).tracking(1.2)
-                    Text("On this Mac · Approval required").foregroundStyle(.secondary)
+                    Text("Installed apps · Approval required").foregroundStyle(.secondary)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 5) {
@@ -90,7 +90,7 @@ struct AssistantView: View {
                         Text("What would you like to plan?").font(.title3.weight(.medium))
                         Text("Try a question or choose a starting point.")
                             .foregroundStyle(.secondary)
-                        ForEach(["Open Calculator", "Open AI_RD in VS Code", "Summarize a sample",
+                        ForEach(["Open Calculator", "Open my browser", "Open AI_RD in VS Code", "Summarize a sample",
                                  "What is my preferred sample?"], id: \.self) { example in
                             Button(example) {
                                 state.draft = example
@@ -138,8 +138,8 @@ struct AssistantView: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(plan.target.title).font(.title3.bold())
-                    Text(verbatim: plan.target.details).font(.system(.callout, design: .monospaced))
+                    Text(verbatim: plan.title).font(.title3.bold())
+                    Text(verbatim: plan.details).font(.system(.callout, design: .monospaced))
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     Text(plan.target.risk).font(.callout.weight(.medium))
                     Text("One request only. Approval cannot be reused.")

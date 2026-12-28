@@ -6,12 +6,18 @@ import Testing
 @Suite("One-time native decisions", .serialized)
 @MainActor
 struct ActionTests {
-    private func proposal(_ operation: String, _ target: String, _ text: String, lifetime: Int = 60) throws -> ActionProposal {
+    private func proposal(_ operation: String, _ target: String, _ text: String, lifetime: Int = 60,
+                          identity: String? = nil) throws -> ActionProposal {
+        var step: Fields = ["operation": .string(operation), "target": .string(target)]
+        if let identity { step["identity"] = .string(identity) }
+        else if operation == "app.open", case .found(let match) = AppRegistry.resolve(target) {
+            step["identity"] = .string(match.token)
+        }
         let body: Fields = [
             "plan_id": .string(String(repeating: "a", count: 32)),
             "approval_id": .string(String(repeating: "b", count: 32)),
             "approval_required": .bool(true),
-            "steps": .array([.object(["operation": .string(operation), "target": .string(target)])]),
+            "steps": .array([.object(step)]),
         ]
         return try ActionProposal(event: IPCEvent(requestID: "fixture", kind: "plan.preview", payload: body),
                                   text: text, lifetime: lifetime)
@@ -43,16 +49,27 @@ struct ActionTests {
         let valid = try proposal("vscode.open_folder", "AI_RD", "Open my AI_RD project in VS Code")
         #expect(valid.target == .workspace)
         for (op, target, text) in [
-            ("app.open", "Terminal", "Open Terminal"),
+            ("app.open", "/tmp/Terminal.app", "Open /tmp/Terminal.app"),
             ("app.open", "Calculator", "Open TextEdit"),
             ("app.open", "Calculator", "Open Calculator then open TextEdit"),
             ("vscode.open_folder", "AI_RD", "Open it"),
+            ("vscode.open_folder", "AI_RD", "Pleaſe open AI_RD in VS Code"),
             ("vscode.open_folder", "/tmp", "Open AI_RD in VS Code"),
             ("web.open", "https://example.com", "Open https://apple.com"),
             ("web.open", "https://example.com", "Check a website"),
             ("research.inspect", "sine", "Inspect sine"),
         ] {
             #expect(throws: IPCError.invalid) { try proposal(op, target, text) }
+        }
+    }
+
+    @Test("App review rejects a malformed or mismatched identity")
+    func mismatchedIdentity() {
+        #expect(throws: IPCError.invalid) {
+            try proposal("app.open", "Calculator", "Open Calculator", identity: "invalid")
+        }
+        #expect(throws: AppReviewFailure.changed) {
+            try proposal("app.open", "Calculator", "Open Calculator", identity: String(repeating: "0", count: 64))
         }
     }
 
@@ -138,6 +155,31 @@ struct ActionTests {
         #expect(app.state.beginDecision(plan, approve: true) == nil)
         try await waitFor { app.workerPID == nil }
         #expect(app.state.worker == .stopped)
+    }
+
+    @Test("Signed worker resolves installed apps and missing names without dispatch")
+    func installedApps() async throws {
+        let app = try await connected()
+        defer { app.shutDown() }
+        for name in ["WhatsApp", "my browser", "Chrome", "Safari", "VS Code", "Discord", "Spotify",
+                     "MissingFRIDAYApp123456"] {
+            let resolution = AppRegistry.resolve(name)
+            app.state.draft = "FRIDAY, open \(name)."
+            app.sendText()
+            try await waitFor { app.state.pending == nil }
+            #expect(app.state.executing == nil)
+            if case .found(let expected) = resolution {
+                let plan = try #require(app.state.proposal)
+                #expect(plan.app == expected)
+                #expect(plan.details.contains(expected.identifier))
+                #expect(plan.details.contains(expected.url.path))
+                app.decide(plan, approve: false)
+                try await waitFor { app.state.canSend }
+            } else {
+                #expect(app.state.proposal == nil)
+                #expect(app.state.messages.last?.role == .clarification)
+            }
+        }
     }
 
     @Test("Crash invalidates a visible proposal, with no replay after restart")

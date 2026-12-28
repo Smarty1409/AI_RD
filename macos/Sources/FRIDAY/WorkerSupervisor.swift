@@ -76,14 +76,21 @@ final class WorkerSupervisor: @unchecked Sendable {
                 let request = try client.send("conversation.submit", [
                     "source": .string("text"), "text": .string(text)
                 ], requestID: id)
-                let event = try client.receive()
+                let event = try client.receive(discovering: AppRegistry.query(text) != nil)
                 guard self.active else { return }
                 guard event.requestID == request else { throw IPCError.invalid }
                 switch (event.kind, event.payload["text"]) {
                 case ("plan.preview", _):
-                    let plan = try ActionProposal(event: event, text: text)
-                    self.proposal = plan
-                    completion(.proposal(plan))
+                    do {
+                        let plan = try ActionProposal(event: event, text: text)
+                        guard self.active else { return }
+                        self.proposal = plan
+                        completion(.proposal(plan))
+                    } catch AppReviewFailure.changed {
+                        guard let id = event.payload["plan_id"] else { throw IPCError.invalid }
+                        try client.send("plan.reject", ["plan_id": id])
+                        completion(.error("The installed app could not be confirmed. Request a fresh preview."))
+                    }
                 case ("conversation.reply", .string(let text)): completion(.reply(text))
                 case ("conversation.clarify", .string(let text)): completion(.clarification(text))
                 case ("protocol.error", _):
@@ -142,7 +149,7 @@ final class WorkerSupervisor: @unchecked Sendable {
                         }
                         continue
                     case "task.verified" where !self.canceled(plan.plan):
-                        completion(.notice(plan.target.evidence))
+                        completion(.notice(plan.evidence))
                     case "task.canceled":
                         completion(.notice("Canceled before dispatch."))
                     case "task.failed", "protocol.error":

@@ -17,7 +17,14 @@ STEPS = {
     ("vscode.preflight", "AI_RD"), ("vscode.open_folder", "AI_RD"),
     ("research.inspect", "pendulum"), ("research.inspect", "sine"),
 }
-REGISTERED_APPS = ("Calculator", "TextEdit")
+
+
+def app_query(name):
+    """A bounded name only. Neither paths nor launch options cross this boundary."""
+    return (type(name) is str and 1 <= len(name) <= 100 and len(name.encode("utf-8", "replace")) <= 300
+            and name == name.strip() and not name.startswith("-") and ".." not in name
+            and any(c.isalnum() for c in name)
+            and all(c.isalnum() or c in " ._+-()'" for c in name))
 
 
 def website(target):
@@ -92,10 +99,14 @@ def _preview(body):
     _require(type(steps) is list and 1 <= len(steps) <= 4)
     seen = set()
     for step in steps:
-        _fields(step, "operation", "target")
+        if type(step) is dict and step.get("operation") == "app.open":
+            _fields(step, "operation", "target", "identity")
+            _require(type(step["identity"]) is str and re.fullmatch("[a-f0-9]{64}", step["identity"]))
+        else:
+            _fields(step, "operation", "target")
         pair = (step["operation"], step["target"])
         _require(all(type(item) is str for item in pair))
-        single = ((pair[0] == "app.open" and pair[1] in REGISTERED_APPS)
+        single = ((pair[0] == "app.open" and app_query(pair[1]))
                   or (pair[0] == "web.open" and website(pair[1])))
         _require((pair in STEPS or (single and len(steps) == 1)) and pair not in seen)
         seen.add(pair)

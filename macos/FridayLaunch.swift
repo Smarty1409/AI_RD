@@ -38,11 +38,33 @@ struct FridayLaunch {
         let parent = getppid()
         var info = stat()
         guard CommandLine.arguments.count == 1, parent > 1, getuid() != 0, geteuid() == getuid(),
-              fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO,
-              let data = try? FileHandle.standardInput.read(upToCount: 256),
-              let input = String(data: data, encoding: .utf8), input.hasSuffix("\n") else { exit(2) }
+              fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else { exit(2) }
+        // The worker writes one atomic packet below PIPE_BUF. A buffered
+        // read waiting for EOF would deadlock the subsequent dispatch gate.
+        var bytes = [UInt8](repeating: 0, count: 512)
+        let count = bytes.withUnsafeMutableBytes { Darwin.read(STDIN_FILENO, $0.baseAddress, $0.count) }
+        guard (1..<512).contains(count),
+              let input = String(bytes: bytes.prefix(count), encoding: .utf8), input.hasSuffix("\n")
+        else { exit(2) }
         let parts = input.dropLast().components(separatedBy: "\n")
-        guard parts.count == 2, let target = ActionTarget(operation: parts[0], target: parts[1])
+        if parts.count == 2, parts[0] == "app.lookup" {
+            switch AppRegistry.resolve(parts[1]) {
+            case .found(let app): print(app.token)
+            case .missing: print("missing")
+            case .ambiguous(let apps):
+                let options = apps.prefix(3).map { app in
+                    return "\(app.url.path) (\(app.identifier)) • ID \(app.hint)"
+                }
+                let message = "Which copy? Send Open \(parts[1]) ID followed by the code. " +
+                    options.joined(separator: " or ")
+                print(message.unicodeScalars.count <= 385 ? "choices " + message :
+                    "choices Multiple verified copies match. Use a more specific installed name.")
+            case .changed, .unsafe: print("unverified")
+            }
+            return
+        }
+        guard parts.count >= 2, parts.count == (parts[0] == "app.open" ? 3 : 2),
+              let target = ActionTarget(operation: parts[0], target: parts[1])
         else { exit(2) }
         guard validParent(parent) else { exit(3) }
         let workspace = NSWorkspace.shared
@@ -52,13 +74,25 @@ struct FridayLaunch {
         let path: URL
         let identifier: String
         let launched: NSRunningApplication
+        var expected: InstalledApp?
         do {
             switch target {
             case .application(let name):
-                path = URL(fileURLWithPath: "/System/Applications/\(name).app")
-                identifier = name == "Calculator" ? "com.apple.calculator" : "com.apple.TextEdit"
-                guard trusted(path, "anchor apple and identifier \"\(identifier)\""),
-                      getppid() == parent else { exit(3) }
+                guard case .found(let app) = AppRegistry.resolve(name),
+                      app.token == parts[2], getppid() == parent else { exit(3) }
+                path = app.url
+                identifier = app.identifier
+                expected = app
+                // Launch Services can otherwise reuse another installed copy.
+                guard NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+                    .allSatisfy({ app.matchesRunning($0) }) else { exit(3) }
+                // Return the independently recomputed identity. EOF, timeout or
+                // a dead worker must never turn verification into a launch.
+                try FileHandle.standardOutput.write(contentsOf: Data((app.token + "\n").utf8))
+                var descriptor = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+                guard poll(&descriptor, 1, 2000) == 1,
+                      try FileHandle.standardInput.read(upToCount: 1) == Data([49]),
+                      getppid() == parent, app.stillInstalled() else { exit(3) }
                 launched = try await workspace.openApplication(at: path, configuration: config)
             case .website(let address):
                 // Resolve the system HTTPS handler independently of any site-specific universal link.
@@ -80,7 +114,7 @@ struct FridayLaunch {
                 if workspace.runningApplications.contains(where: {
                     $0.processIdentifier == launched.processIdentifier && $0.bundleIdentifier == identifier &&
                     $0.bundleURL?.resolvingSymlinksInPath().path == path.resolvingSymlinksInPath().path &&
-                    $0.isFinishedLaunching && !$0.isTerminated
+                    $0.isFinishedLaunching && !$0.isTerminated && (expected?.matchesRunning($0) ?? true)
                 }) {
                     print("verified")
                     return

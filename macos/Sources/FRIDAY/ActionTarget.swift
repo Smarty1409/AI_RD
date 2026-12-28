@@ -7,7 +7,7 @@ enum ActionTarget: Equatable, Sendable {
 
     init?(operation: String, target: String) {
         switch (operation, target) {
-        case ("app.open", "Calculator"), ("app.open", "TextEdit"): self = .application(target)
+        case ("app.open", _) where AppRegistry.safeName(target): self = .application(target)
         case ("vscode.open_folder", "AI_RD"): self = .workspace
         case ("web.open", _) where Self.validWebsite(target): self = .website(target)
         default: return nil
@@ -25,16 +25,15 @@ enum ActionTarget: Equatable, Sendable {
     }
 
     func matches(_ text: String) -> Bool {
-        guard text.utf8.allSatisfy({ (32...126).contains($0) }) else { return false }
         let lower = text.lowercased()
         switch self {
         case .application(let name):
-            guard let match = lower.wholeMatch(of: /(?:please )?(?:open|launch) (?:the )?(calculator|textedit)(?: app)?[.!]?/)
-            else { return false }
-            return match.1 == name.lowercased()
+            return AppRegistry.query(text) == name
         case .workspace:
+            guard text.utf8.allSatisfy({ (32...126).contains($0) }) else { return false }
             return lower.wholeMatch(of: /(?:please )?open (?:my |the )?ai[_ ]rd(?: project| workspace)? in (?:vs code|vscode|visual studio code)[.!]?/) != nil
         case .website(let url):
+            guard text.utf8.allSatisfy({ (32...126).contains($0) }) else { return false }
             return text.hasSuffix(url) && ["open ", "please open ", "open website ", "please open website "]
                 .contains(String(lower.dropLast(url.count)))
         }
@@ -50,7 +49,7 @@ enum ActionTarget: Equatable, Sendable {
 
     var details: String {
         switch self {
-        case .application(let name): return "/System/Applications/\(name).app"
+        case .application(let name): return name
         case .workspace: return "Registered AI_RD checkout · isolated VS Code profile"
         case .website(let url): return url
         }
@@ -58,7 +57,7 @@ enum ActionTarget: Equatable, Sendable {
 
     var risk: String {
         switch self {
-        case .application: return "Low · Local application"
+        case .application: return "Installed app · May restore windows or start services"
         case .workspace: return "Medium · Workspace access"
         case .website: return "External · Sends a request to a website"
         }
@@ -66,7 +65,7 @@ enum ActionTarget: Equatable, Sendable {
 
     var evidence: String {
         switch self {
-        case .application(let name): return "Verified that Apple \(name) is running."
+        case .application(let name): return "Verified a running app for \(name). Its interface may still be loading."
         case .workspace: return "Verified AI_RD in the running FRIDAY VS Code window."
         case .website: return "The default browser accepted the address. Page loading was not verified."
         }

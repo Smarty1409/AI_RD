@@ -243,8 +243,14 @@ the build directory. Use the window labeled **Approval required**.
 2. Choose **Decline** or press Escape. Verify the refusal. Repeat the
    request and choose **Approve once** within 60 seconds to launch it.
    Check the live app and FRIDAY's verification message.
-3. **Open TextEdit** is the other registered local launch. Existing
-   application windows may be restored.
+3. Try **Open TextEdit**, **FRIDAY, open WhatsApp.**, **Open my browser**,
+   **Launch Spotify** or **Open VS Code**. Review each path, identifier and
+   signing team. Approve each app separately. A running instance may
+   come forward or restore windows. A verified process does not guarantee
+   a usable window. Ask for **Open MissingFRIDAYApp123456** and confirm
+   that no approval appears. For duplicate copies use the exact selector
+   in the question, for example **Open Editor ID 123456789abc**. The code
+   selects one copy and grants no permission.
 4. **Open AI_RD in VS Code** requires an existing valid Stage 9 workspace
    grant as well as the click. If it is missing, FRIDAY shows a preview
    and leaves the editor closed. The owner can review the existing
@@ -289,3 +295,61 @@ with its isolated test journal and the steps above. Check the window heading
 If macOS blocks access, stop the test. Any permission change is the owner's
 decision. Once ready to replace the old Finder build, quit it after saving
 any needed conversation details, then run the regular build command above.
+
+### Installed application revision
+
+[ADR 0014](decisions/0014-installed-apps.md) supersedes the two-application
+registration rule above. The new window reads **Installed apps · Approval
+required**. Use the normal build for ongoing use. The verification copy in
+`build/verification` has the same application and helper code but uses a
+temporary journal that is removed on normal shutdown. Quit that copy before
+opening the regular build.
+
+The old parser and Swift target validator accepted only Calculator and
+TextEdit. WhatsApp therefore could not produce an actionable preview. The
+installed copy was present in `/Applications`, with a valid signature and
+a direction mark in its display name. Matching handles this mark without
+relaxing the filter on control characters in user input.
+
+A read-only inventory on the development Mac found 111 bundles, 107 with
+eligible metadata and 106 passing the static signing and identity checks.
+These counts describe a snapshot. They are not counts of successful launches.
+
+| Location | Bundles | Verified identities |
+| --- | ---: | ---: |
+| /Applications | 32 | 29 |
+| /System/Applications | 65 | 64 |
+| /System/Library/CoreServices/Applications | 12 | 12 |
+| System application cryptex | 1 | 1 |
+| ~/Applications | 1 | 0 |
+
+The registry matched Calculator, TextEdit, Google Chrome, Safari, VS Code,
+WhatsApp, Discord Canary and Spotify. “My browser” resolved to Chrome.
+“Discord”, “Photoshop” and “MissingFRIDAYApp123456” had no match.
+The signed-worker tests declined real previews and checked missing requests
+without issuing a launch. Separate physical trials used the user's own
+**Approve once** clicks.
+
+#### Launch revision test results, 28 December 2026
+
+- The Python regression run passed 874 tests with warnings treated as errors.
+  The native run passed 57 Swift tests in eight suites, including real
+  signed-worker previews, malformed identities, selection drift, unsafe
+  filesystem entries and pipe framing. Isolated Python imports passed.
+- All six worker lifecycle launches passed, including restart exhaustion,
+  suspended workers, normal shutdown and parent loss. The regular and
+  verification builds passed strict signature checks and their application
+  and launch helper executables compared byte-for-byte.
+- WhatsApp verified the previously running signed copy. Discord Canary
+  relaunched a different build under its updater directory with a different
+  code hash. The result stayed unknown. FRIDAY never selected Canary for a
+  plain Discord request.
+- Initial Chess and Mail trials were also unverified. On this M2 an Apple
+  universal bundle can report a default arm64e.x1 static hash while running
+  its arm64e slice. A live Apple process reproduced that mismatch. Requiring
+  strict validation of every architecture and comparing against the signed
+  hash set verified that same process. No path or signer checks were removed.
+- The corrected regular build recorded an approved, successful Spotify
+  launch. Spotify was absent beforehand and the new process matched its
+  expected bundle, ID and signed code. Verification does not establish
+  playback or readiness.

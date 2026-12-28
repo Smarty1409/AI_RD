@@ -137,7 +137,8 @@ class NativeChat:
             return _reply("Hello! I’m FRIDAY. I can help plan local tasks. What would you like to do?")
         if key in ("help", "what can you do", "what can i ask you"):
             return _reply(HELP if not self.launcher else
-                          "I can preview tasks and look up permitted preferences. Try “Open Calculator”, "
+                          "I can preview tasks, look up permitted preferences and open installed apps by name. "
+                          "Try “Open WhatsApp”, “Open my browser”, "
                           "“Open AI_RD in VS Code” or “Open https://example.com”. Each launch requires your approval.")
         if key in ("thanks", "thank you"):
             return _reply("You’re welcome.")

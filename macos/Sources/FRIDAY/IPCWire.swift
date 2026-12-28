@@ -167,9 +167,10 @@ final class IPCWire {
         }
     }
 
-    func read() throws -> Fields {
+    func read(discovering: Bool = false) throws -> Fields {
         guard !closed else { throw IPCError.closed }
-        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        // Allow the bounded (12 s) read-only signature lookup to finish.
+        let deadline = ProcessInfo.processInfo.systemUptime + (discovering ? max(timeout, 15) : timeout)
         var header = [UInt8](repeating: 0, count: 4)
         try header.withUnsafeMutableBytes { try transfer($0, writing: false, until: deadline) }
         let size = header.reduce(0) { ($0 << 8) | Int($1) }

@@ -25,8 +25,14 @@ class FakeLaunch:
     def __init__(self):
         self.calls = []
 
-    def open(self, target, guard, dispatch):
+    identity = "e" * 64
+
+    def resolve(self, name):
+        return self.identity
+
+    def open(self, target, guard, dispatch, identity=None):
         guard()
+        assert identity == (self.identity if target.operation == "app.open" else None)
         if target.operation == executor.TOOL:
             return True  # the bridge only attests the parent for this operation
         dispatch()
@@ -63,7 +69,16 @@ def states(journal):
     ("Please open AI_RD in Visual Studio Code.", CODE),
     ("Open website https://example.com/research/notes", WEB),
     ("Open https://www.apple.com/", Target("web.open", "https://www.apple.com/")),
-    ("run calculator", None), ("launch terminal", None), ("open it", None),
+    ("run calculator", None), ("launch terminal", Target("app.open", "terminal")), ("open it", None),
+    ("FRIDAY, open WhatsApp.", Target("app.open", "WhatsApp")),
+    ("Hey FRIDAY please start Discord!", Target("app.open", "Discord")),
+    ("Launch Spotify.", Target("app.open", "Spotify")),
+    ("Open Google Chrome.", Target("app.open", "Google Chrome")),
+    ("Open VS Code.", Target("app.open", "VS Code")),
+    ("Open my browser", Target("app.open", "my browser")),
+    ("open Editor ID 2abcdef12345", Target("app.open", "Editor ID 2abcdef12345")),
+    ("Open -a Calculator", None), ("Open $(date)", None), ("Open ../Editor", None),
+    ("Launch Foo\nBar", None), ("Open Foo | sh", None), ("Open Foo > text", None),
     ("Check AI_RD then open it", None), ("Open calculator; date", None),
     ("Open /Applications/Calculator.app", None), ("Open Calculator or TextEdit", None),
     ("Open Calculator then open AI_RD", None), ("Open AI_RD in VS Code && echo yes", None),
@@ -192,7 +207,8 @@ def test_only_direct_text_not_memory_or_chat_confirmation(local):
     chat = NativeChat(launcher=fake)
     try:
         kind, body = chat.respond("Open Calculator")
-        assert kind == "plan.preview" and body["steps"] == [{"operation": "app.open", "target": "Calculator"}]
+        assert kind == "plan.preview" and body["steps"] == [
+            {"operation": "app.open", "target": "Calculator", "identity": fake.identity}]
         assert chat.respond("yes")[0] == "conversation.reply"
         assert chat.actions.pending is None
         log.grant("test-workspace")
@@ -258,3 +274,86 @@ def test_worker_ipc_approval_and_duplicate(local, monkeypatch, cancel):
         chat.close()
         for fd in (reader, sender, recipient, writer):
             os.close(fd)
+
+
+@pytest.mark.parametrize("identity", [None, False, "g"*64, "a"*63, "a"*65, "a"*64+"\n"])
+def test_invalid_identity_never_enters_wire(local, identity):
+    actions, _, fake = local
+    step = (proposal := actions.propose(CALC))["steps"][0]
+    if identity is None:
+        del step["identity"]
+    else:
+        step["identity"] = identity
+    with pytest.raises(ipc.ProtocolError):
+        ipc._preview(proposal)
+    assert not fake.calls
+
+
+@pytest.mark.parametrize("result", [b"missing\n", b"unverified\n", b"choices Which copy?\n", b"garbage\n"])
+def test_lookup_failure_never_creates_authority(local, tmp_path, monkeypatch, result):
+    actions, log, fake = local
+    helper = native_actions.MacLauncher(tmp_path / "helper", "test")
+    monkeypatch.setattr(helper, "_check", lambda: None)
+    def lookup(argv, **kwargs):
+        assert argv == [str(helper.helper)]
+        assert kwargs["input"] == b"app.lookup\nmy browser\n"
+        assert kwargs["timeout"] == 12 and "shell" not in kwargs
+        return SimpleNamespace(returncode=0, stdout=result)
+    monkeypatch.setattr(subprocess, "run", lookup)
+    actions.launcher = helper
+    with pytest.raises(Stop) as error:
+        actions.propose(Target("app.open", "my browser"))
+    assert error.value.state == "clarify"
+    assert not fake.calls and not actions.pending and states(log) == ["denied"]
+
+
+@pytest.mark.parametrize("reply", [b"", b"verified\n", b"f"*64+b"\n", b"e"*64+b"\n"])
+def test_live_preflight_requires_exact_fresh_identity(local, tmp_path, monkeypatch, reply):
+    actions, log, fake = local
+    proposal = actions.propose(CALC)
+    helper = native_actions.MacLauncher(tmp_path / "helper", "test")
+    monkeypatch.setattr(helper, "_check", lambda: None)
+    actions.launcher = helper
+    input_fd, write_fd = os.pipe()
+    read_fd, output_fd = os.pipe()
+    matching = reply == (fake.identity + "\n").encode()
+    os.write(output_fd, reply + (b"verified\n" if matching else b""))
+    os.close(output_fd)
+    class Probe:
+        stdin = os.fdopen(write_fd, "wb")
+        stdout = os.fdopen(read_fd, "rb")
+        returncode = 0
+        def poll(self):
+            return self.returncode
+        def __enter__(self):
+            return self
+        def __exit__(self, *_):
+            self.stdin.close()
+            self.stdout.close()
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: Probe())
+    with os.fdopen(input_fd, "rb") as received:
+        outcome = actions.approve(ids(proposal), lambda: None)
+        packet = ("app.open\nCalculator\n" + fake.identity + "\n").encode()
+        assert received.read() == packet + (b"1" if matching else b"")
+    assert ("dispatching" in states(log)) == matching
+    assert outcome == ("task.verified" if matching else "task.failed")
+
+
+def test_registry_cannot_broaden_workspace_or_web_requests():
+    assert explicit_target("Pleaſe open AI_RD in VS Code") is None
+    assert explicit_target("Open Éditeur") == Target("app.open", "Éditeur")
+    with pytest.raises(Stop):
+        explicit_target("Pleaſe open https://example.com")
+
+
+def test_preflight_cancel_cannot_release_dispatch():
+    reader, writer = os.pipe()
+    def cancel():
+        raise Stop("canceled", "Interrupted while checking identity")
+    try:
+        with os.fdopen(reader, "rb") as stream:
+            with pytest.raises(Stop) as error:
+                native_actions.MacLauncher._confirm(SimpleNamespace(stdout=stream), "e"*64, cancel)
+            assert error.value.state == "canceled"
+    finally:
+        os.close(writer)

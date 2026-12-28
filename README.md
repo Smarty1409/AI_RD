@@ -9,9 +9,12 @@ Open **build/FRIDAY.app** in Finder. Once **Python worker · Ready**
 appears, type **Summarize a sample** and press Return. Answer **sine** to
 preview the proposed task. Try **Check AI_RD**, then **Open it**, or ask
 **What is my preferred sample?** if you've granted FRIDAY memory access.
-The offline planner still produces previews. For one direct launch, type
-**Open Calculator**, **Open AI_RD in VS Code** or **Open https://example.com**.
-Review the exact target and risk, then click **Approve once** or **Decline**.
+The offline planner still produces previews. Try **FRIDAY, open WhatsApp**,
+**Launch Spotify**, **Open my browser** or **Open VS Code** to look up an
+installed app. Check the resolved name, path, bundle ID and signer, then
+click **Approve once** or **Decline**. Each click applies to one request.
+See [discovery and verification limits](docs/decisions/0014-installed-apps.md).
+**Open AI_RD in VS Code** and **Open https://example.com** remain separate actions.
 The workspace additionally requires the existing Stage 9 grant. No chat
 message can approve a launch, edit memory or change grants. The CLI is unchanged.
 

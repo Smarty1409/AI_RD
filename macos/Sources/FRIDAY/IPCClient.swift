@@ -49,8 +49,14 @@ private extension Fields {
         var seen = Set<[String]>()
         for item in steps {
             guard case .object(let step) = item else { throw IPCError.invalid }
-            try step.exact("operation", "target")
             let operation = try step.string("operation")
+            if operation == "app.open" {
+                try step.exact("operation", "target", "identity")
+                guard try step.string("identity").wholeMatch(of: /[a-f0-9]{64}/) != nil
+                else { throw IPCError.invalid }
+            } else {
+                try step.exact("operation", "target")
+            }
             let target = try step.string("target")
             switch (operation, target) {
             case ("vscode.preflight", "AI_RD"), ("vscode.open_folder", "AI_RD"),
@@ -185,11 +191,11 @@ final class IPCClient {
         pending = Request(id: id, kind: kind, subject: subject)
     }
 
-    func receive() throws -> IPCEvent {
+    func receive(discovering: Bool = false) throws -> IPCEvent {
         guard !closed else { throw IPCError.closed }
         do {
             guard let request = pending, incoming < 4096 else { throw IPCError.invalid }
-            let fields = try wire.read()
+            let fields = try wire.read(discovering: discovering && request.kind == "conversation.submit")
             try fields.exact("version", "session_id", "request_id", "sequence", "type", "payload")
             incoming += 1
             guard fields["version"] == .integer(1), fields["session_id"] == .string(session),
@@ -255,16 +261,26 @@ final class IPCClient {
     }
 }
 
+enum AppReviewFailure: Error { case changed }
+
 struct ActionProposal: Equatable, Sendable {
     let plan: String
     let approval: String
     let target: ActionTarget
+    let app: InstalledApp?
+    var title: String { app.map { "Open " + $0.name } ?? target.title }
+    var details: String { app?.details ?? target.details }
+    var evidence: String {
+        guard let app else { return target.evidence }
+        return "Verified \(app.name) is running. Window readiness hasn’t been checked."
+    }
     let deadline: ContinuousClock.Instant
     let expires: Date
     var expired: Bool { ContinuousClock.now >= deadline || Date() >= expires }
 
     init(event: IPCEvent, text: String, lifetime: Int = 60) throws {
         let body = event.payload
+        try body.checkPreview()
         guard event.kind == "plan.preview", body["approval_required"] == .bool(true),
               case .string(let plan) = body["plan_id"], case .string(let approval) = body["approval_id"],
               case .array(let steps) = body["steps"], steps.count == 1,
@@ -272,6 +288,15 @@ struct ActionProposal: Equatable, Sendable {
               case .string(let operation) = step["operation"], case .string(let name) = step["target"],
               let target = ActionTarget(operation: operation, target: name), target.matches(text)
         else { throw IPCError.invalid }
+        if case .application(let query) = target {
+            // Independently resolve the original instruction. Never display or
+            // approve a path, publisher or app label supplied by the worker.
+            guard case .found(let match) = AppRegistry.resolve(query),
+                  step["identity"] == .string(match.token) else { throw AppReviewFailure.changed }
+            app = match
+        } else {
+            app = nil
+        }
         self.plan = plan
         self.approval = approval
         self.target = target
